@@ -6003,7 +6003,10 @@ var CiJobStateSchema = z.enum(["queued", "running", "success", "failure", "cance
 var CiJobSchema = z.object({
   name: z.string(),
   state: CiJobStateSchema,
-  url: z.string().nullable()
+  url: z.string().nullable(),
+  createdAt: z.string().nullable().optional(),
+  startedAt: z.string().nullable().optional(),
+  completedAt: z.string().nullable().optional()
 });
 var QueueBatchSchema = z.object({
   prNumber: z.number(),
@@ -6015,6 +6018,8 @@ var QueueBatchSchema = z.object({
   batchName: z.string().nullable(),
   ciState: PrCiStateSchema,
   runUrl: z.string().nullable(),
+  runStartedAt: z.string().nullable().optional(),
+  runCompletedAt: z.string().nullable().optional(),
   done: z.number(),
   total: z.number(),
   runningJobs: z.array(z.string()),
@@ -6039,6 +6044,8 @@ var PullRequestStatusSchema = z.object({
   batchPrNumber: z.number().nullable(),
   ciState: PrCiStateSchema,
   runUrl: z.string().nullable(),
+  runStartedAt: z.string().nullable().optional(),
+  runCompletedAt: z.string().nullable().optional(),
   done: z.number(),
   total: z.number(),
   runningJobs: z.array(z.string()),
@@ -6090,18 +6097,38 @@ function toCiJobState(job) {
   if (job.conclusion === "cancelled") return "cancelled";
   return "failure";
 }
+var MIN_VALID_EPOCH_MS = Date.UTC(2e3, 0, 1);
+function validTimestamp(raw) {
+  if (!raw) return null;
+  const parsed = Date.parse(raw);
+  return Number.isNaN(parsed) || parsed < MIN_VALID_EPOCH_MS ? null : raw;
+}
 function summarizeJobs(rawJobs) {
   if (!rawJobs?.length) return { done: 0, total: 0, runningJobs: [], failedJob: null, jobs: [] };
   const jobs = [];
   for (const job of rawJobs) {
     const state = toCiJobState(job);
     if (state === "skipped") continue;
-    jobs.push({ name: job.name, state, url: job.html_url ?? null });
+    jobs.push({
+      name: job.name,
+      state,
+      url: job.html_url ?? null,
+      createdAt: validTimestamp(job.created_at),
+      startedAt: validTimestamp(job.started_at),
+      completedAt: validTimestamp(job.completed_at)
+    });
   }
   const done = jobs.filter((job) => job.state === "success").length;
   const runningJobs = jobs.filter((job) => job.state === "running").map((job) => job.name);
   const failedJob = jobs.find((job) => job.state === "failure")?.name ?? null;
   return { done, total: jobs.length, runningJobs, failedJob, jobs };
+}
+function runTimestamps(run) {
+  if (!run) return { runStartedAt: null, runCompletedAt: null };
+  return {
+    runStartedAt: validTimestamp(run.run_started_at) ?? validTimestamp(run.created_at),
+    runCompletedAt: run.status === "completed" ? validTimestamp(run.updated_at) : null
+  };
 }
 function matchCiRun(runs, branch, headSha, allowBranchFallback = false) {
   const exact = runs.find((run) => run.head_branch === branch && run.head_sha === headSha);
@@ -6137,6 +6164,7 @@ function buildMergeQueue(input) {
       batchName: parseBatchName(pr.body),
       ciState: ciRunState(run),
       runUrl: run?.html_url ?? null,
+      ...runTimestamps(run),
       ...summary
     };
   });
@@ -6168,6 +6196,8 @@ function buildMergeQueue(input) {
         batchPrNumber: batch.prNumber,
         ciState: batch.ciState,
         runUrl: batch.runUrl,
+        runStartedAt: batch.runStartedAt ?? null,
+        runCompletedAt: batch.runCompletedAt ?? null,
         done: batch.done,
         total: batch.total,
         runningJobs: batch.runningJobs,
@@ -6196,6 +6226,7 @@ function buildMergeQueue(input) {
       batchPrNumber: null,
       ciState: ciRunState(run),
       runUrl: run?.html_url ?? null,
+      ...runTimestamps(run),
       ...summary,
       ...sessions ? { sessions } : {},
       updatedAt: pr.updated_at

@@ -19807,7 +19807,10 @@ var CiJobStateSchema = external_exports.enum(["queued", "running", "success", "f
 var CiJobSchema = external_exports.object({
   name: external_exports.string(),
   state: CiJobStateSchema,
-  url: external_exports.string().nullable()
+  url: external_exports.string().nullable(),
+  createdAt: external_exports.string().nullable().optional(),
+  startedAt: external_exports.string().nullable().optional(),
+  completedAt: external_exports.string().nullable().optional()
 });
 var QueueBatchSchema = external_exports.object({
   prNumber: external_exports.number(),
@@ -19819,6 +19822,8 @@ var QueueBatchSchema = external_exports.object({
   batchName: external_exports.string().nullable(),
   ciState: PrCiStateSchema,
   runUrl: external_exports.string().nullable(),
+  runStartedAt: external_exports.string().nullable().optional(),
+  runCompletedAt: external_exports.string().nullable().optional(),
   done: external_exports.number(),
   total: external_exports.number(),
   runningJobs: external_exports.array(external_exports.string()),
@@ -19843,6 +19848,8 @@ var PullRequestStatusSchema = external_exports.object({
   batchPrNumber: external_exports.number().nullable(),
   ciState: PrCiStateSchema,
   runUrl: external_exports.string().nullable(),
+  runStartedAt: external_exports.string().nullable().optional(),
+  runCompletedAt: external_exports.string().nullable().optional(),
   done: external_exports.number(),
   total: external_exports.number(),
   runningJobs: external_exports.array(external_exports.string()),
@@ -19894,18 +19901,38 @@ function toCiJobState(job) {
   if (job.conclusion === "cancelled") return "cancelled";
   return "failure";
 }
+var MIN_VALID_EPOCH_MS = Date.UTC(2e3, 0, 1);
+function validTimestamp(raw) {
+  if (!raw) return null;
+  const parsed = Date.parse(raw);
+  return Number.isNaN(parsed) || parsed < MIN_VALID_EPOCH_MS ? null : raw;
+}
 function summarizeJobs(rawJobs) {
   if (!rawJobs?.length) return { done: 0, total: 0, runningJobs: [], failedJob: null, jobs: [] };
   const jobs = [];
   for (const job of rawJobs) {
     const state = toCiJobState(job);
     if (state === "skipped") continue;
-    jobs.push({ name: job.name, state, url: job.html_url ?? null });
+    jobs.push({
+      name: job.name,
+      state,
+      url: job.html_url ?? null,
+      createdAt: validTimestamp(job.created_at),
+      startedAt: validTimestamp(job.started_at),
+      completedAt: validTimestamp(job.completed_at)
+    });
   }
   const done = jobs.filter((job) => job.state === "success").length;
   const runningJobs = jobs.filter((job) => job.state === "running").map((job) => job.name);
   const failedJob = jobs.find((job) => job.state === "failure")?.name ?? null;
   return { done, total: jobs.length, runningJobs, failedJob, jobs };
+}
+function runTimestamps(run) {
+  if (!run) return { runStartedAt: null, runCompletedAt: null };
+  return {
+    runStartedAt: validTimestamp(run.run_started_at) ?? validTimestamp(run.created_at),
+    runCompletedAt: run.status === "completed" ? validTimestamp(run.updated_at) : null
+  };
 }
 function matchCiRun(runs, branch, headSha, allowBranchFallback = false) {
   const exact = runs.find((run) => run.head_branch === branch && run.head_sha === headSha);
@@ -19941,6 +19968,7 @@ function buildMergeQueue(input2) {
       batchName: parseBatchName(pr.body),
       ciState: ciRunState(run),
       runUrl: run?.html_url ?? null,
+      ...runTimestamps(run),
       ...summary
     };
   });
@@ -19972,6 +20000,8 @@ function buildMergeQueue(input2) {
         batchPrNumber: batch.prNumber,
         ciState: batch.ciState,
         runUrl: batch.runUrl,
+        runStartedAt: batch.runStartedAt ?? null,
+        runCompletedAt: batch.runCompletedAt ?? null,
         done: batch.done,
         total: batch.total,
         runningJobs: batch.runningJobs,
@@ -20000,6 +20030,7 @@ function buildMergeQueue(input2) {
       batchPrNumber: null,
       ciState: ciRunState(run),
       runUrl: run?.html_url ?? null,
+      ...runTimestamps(run),
       ...summary,
       ...sessions ? { sessions } : {},
       updatedAt: pr.updated_at
@@ -22986,7 +23017,7 @@ async function main() {
     stateDir,
     claudePid,
     pid: process.pid,
-    sha: true ? "77a77356c6aba2379da7d7650080658d704b08e6" : "unknown",
+    sha: true ? "9f6be371f9a8df24183ba6c05bedd690c8e66073" : "unknown",
     clock,
     fetch: (url2, init) => fetch(url2, init),
     exec: nodeExec,
