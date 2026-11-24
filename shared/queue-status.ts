@@ -20,6 +20,9 @@ export const CiJobSchema = z.object({
   name: z.string(),
   state: CiJobStateSchema,
   url: z.string().nullable(),
+  createdAt: z.string().nullable().optional(),
+  startedAt: z.string().nullable().optional(),
+  completedAt: z.string().nullable().optional(),
 });
 export type CiJob = z.infer<typeof CiJobSchema>;
 
@@ -33,6 +36,8 @@ export const QueueBatchSchema = z.object({
   batchName: z.string().nullable(),
   ciState: PrCiStateSchema,
   runUrl: z.string().nullable(),
+  runStartedAt: z.string().nullable().optional(),
+  runCompletedAt: z.string().nullable().optional(),
   done: z.number(),
   total: z.number(),
   runningJobs: z.array(z.string()),
@@ -61,6 +66,8 @@ export const PullRequestStatusSchema = z.object({
   batchPrNumber: z.number().nullable(),
   ciState: PrCiStateSchema,
   runUrl: z.string().nullable(),
+  runStartedAt: z.string().nullable().optional(),
+  runCompletedAt: z.string().nullable().optional(),
   done: z.number(),
   total: z.number(),
   runningJobs: z.array(z.string()),
@@ -103,6 +110,8 @@ export interface GitHubCiRun {
   readonly conclusion: string | null;
   readonly html_url: string;
   readonly created_at: string;
+  readonly run_started_at?: string | null;
+  readonly updated_at?: string | null;
 }
 
 export interface GitHubCiJob {
@@ -110,6 +119,9 @@ export interface GitHubCiJob {
   readonly status: string;
   readonly conclusion: string | null;
   readonly html_url?: string | null;
+  readonly created_at?: string | null;
+  readonly started_at?: string | null;
+  readonly completed_at?: string | null;
 }
 
 // ── Parsing & building ───────────────────────────────────────────────────────────────────────
@@ -160,6 +172,14 @@ function toCiJobState(job: Pick<GitHubCiJob, "status" | "conclusion">): CiJobSta
   return "failure";
 }
 
+const MIN_VALID_EPOCH_MS = Date.UTC(2000, 0, 1);
+
+function validTimestamp(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const parsed = Date.parse(raw);
+  return Number.isNaN(parsed) || parsed < MIN_VALID_EPOCH_MS ? null : raw;
+}
+
 function summarizeJobs(rawJobs: readonly GitHubCiJob[] | undefined): {
   done: number;
   total: number;
@@ -172,12 +192,27 @@ function summarizeJobs(rawJobs: readonly GitHubCiJob[] | undefined): {
   for (const job of rawJobs) {
     const state = toCiJobState(job);
     if (state === "skipped") continue;
-    jobs.push({ name: job.name, state, url: job.html_url ?? null });
+    jobs.push({
+      name: job.name,
+      state,
+      url: job.html_url ?? null,
+      createdAt: validTimestamp(job.created_at),
+      startedAt: validTimestamp(job.started_at),
+      completedAt: validTimestamp(job.completed_at),
+    });
   }
   const done = jobs.filter((job) => job.state === "success").length;
   const runningJobs = jobs.filter((job) => job.state === "running").map((job) => job.name);
   const failedJob = jobs.find((job) => job.state === "failure")?.name ?? null;
   return { done, total: jobs.length, runningJobs, failedJob, jobs };
+}
+
+function runTimestamps(run: GitHubCiRun | null): { runStartedAt: string | null; runCompletedAt: string | null } {
+  if (!run) return { runStartedAt: null, runCompletedAt: null };
+  return {
+    runStartedAt: validTimestamp(run.run_started_at) ?? validTimestamp(run.created_at),
+    runCompletedAt: run.status === "completed" ? validTimestamp(run.updated_at) : null,
+  };
 }
 
 /** Finds the newest `ci.yml` run matching `branch` + `headSha` (or `branch` fallback for Mergify). */
@@ -224,6 +259,7 @@ export function buildMergeQueue(input: BuildMergeQueueInput): MergeQueueSnapshot
       batchName: parseBatchName(pr.body),
       ciState: ciRunState(run),
       runUrl: run?.html_url ?? null,
+      ...runTimestamps(run),
       ...summary,
     };
   });
@@ -261,6 +297,8 @@ export function buildMergeQueue(input: BuildMergeQueueInput): MergeQueueSnapshot
         batchPrNumber: batch.prNumber,
         ciState: batch.ciState,
         runUrl: batch.runUrl,
+        runStartedAt: batch.runStartedAt ?? null,
+        runCompletedAt: batch.runCompletedAt ?? null,
         done: batch.done,
         total: batch.total,
         runningJobs: batch.runningJobs,
@@ -289,6 +327,7 @@ export function buildMergeQueue(input: BuildMergeQueueInput): MergeQueueSnapshot
       batchPrNumber: null,
       ciState: ciRunState(run),
       runUrl: run?.html_url ?? null,
+      ...runTimestamps(run),
       ...summary,
       ...(sessions ? { sessions } : {}),
       updatedAt: pr.updated_at,
@@ -420,4 +459,39 @@ export function queueFooterLabel(queue: MergeQueueSnapshot | null | undefined): 
   }
   if (head.stage === "dequeued") return `Fila · #${head.number} ejetado${extra}`;
   return `Fila · #${head.number}${extra}`;
+}
+
+/** Elapsed time of a CI job: running ticks from `startedAt`, queued ticks wait from `createdAt`, finished is frozen. */
+export function ciJobDurationMs(job: CiJob, now: Date): number | null {
+  const startRaw = job.state === "queued" ? job.createdAt : job.startedAt;
+  const start = startRaw ? Date.parse(startRaw) : Number.NaN;
+  if (Number.isNaN(start) || start < MIN_VALID_EPOCH_MS) return null;
+  if (job.state === "running" || job.state === "queued") {
+    return Math.max(0, now.getTime() - start);
+  }
+  const end = job.completedAt ? Date.parse(job.completedAt) : Number.NaN;
+  if (Number.isNaN(end) || end < MIN_VALID_EPOCH_MS) return null;
+  return Math.max(0, end - start);
+}
+
+/** Total elapsed time of a PR / batch CI run: ticks while running/queued, frozen once completed. */
+export function ciRunDurationMs(
+  target: Pick<PullRequestStatus, "ciState" | "runStartedAt" | "runCompletedAt" | "jobs">,
+  now: Date,
+): number | null {
+  const jobStarts = target.jobs
+    .map((job) => (job.startedAt ? Date.parse(job.startedAt) : Number.NaN))
+    .filter((ms) => !Number.isNaN(ms) && ms >= MIN_VALID_EPOCH_MS);
+  const runStart = target.runStartedAt ? Date.parse(target.runStartedAt) : Number.NaN;
+  const start = !Number.isNaN(runStart) && runStart >= MIN_VALID_EPOCH_MS ? runStart : jobStarts.length ? Math.min(...jobStarts) : Number.NaN;
+  if (Number.isNaN(start)) return null;
+  if (target.ciState === "running" || target.ciState === "queued") {
+    return Math.max(0, now.getTime() - start);
+  }
+  const runEnd = target.runCompletedAt ? Date.parse(target.runCompletedAt) : Number.NaN;
+  if (!Number.isNaN(runEnd) && runEnd >= MIN_VALID_EPOCH_MS) return Math.max(0, runEnd - start);
+  const jobEnds = target.jobs
+    .map((job) => (job.completedAt ? Date.parse(job.completedAt) : Number.NaN))
+    .filter((ms) => !Number.isNaN(ms) && ms >= MIN_VALID_EPOCH_MS);
+  return jobEnds.length ? Math.max(0, Math.max(...jobEnds) - start) : null;
 }

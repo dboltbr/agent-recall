@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   buildMergeQueue,
+  ciJobDurationMs,
+  ciRunDurationMs,
   hasActiveQueueWork,
   MergeQueueSnapshotSchema,
   parseBatchName,
@@ -128,4 +130,70 @@ test("prForSession casa PR pelo trailer Agent-Session do head commit mesmo em ou
   assert.deepEqual(MergeQueueSnapshotSchema.parse(JSON.parse(JSON.stringify(queue))), queue);
   assert.equal(prForSession(queue, session)?.number, 237, "prefere PR mais avançado na fila (queued > waiting)");
   assert.equal(prForSession(queue, { harness: "paseo", host: "srv_KkHRlgUn9pdj", id: "other" }), null);
+});
+
+test("ciJobDurationMs e ciRunDurationMs calculam duração concluída, em andamento e fila de runner", () => {
+  const pulls: GitHubPullRequest[] = [
+    pr({
+      number: 594,
+      ref: "mergify/merge-queue/abc",
+      draft: true,
+      title: "merge queue: checking #572 on main (49cc5ed)",
+      body: "Mergify opened it for batch **viral-rosette** of the `default` queue",
+    }),
+    pr({ number: 572, ref: "mvp/eng915-2-device-cutover", labels: [{ name: "queue" }, { name: "queued" }] }),
+  ];
+  const ciRuns: GitHubCiRun[] = [
+    {
+      id: 200,
+      head_branch: "mergify/merge-queue/abc",
+      head_sha: "sha594",
+      status: "in_progress",
+      conclusion: null,
+      html_url: "https://gh/run/200",
+      created_at: "2026-11-24T13:20:50Z",
+      run_started_at: "2026-11-24T13:20:58Z",
+    },
+  ];
+  const jobsByRunId = new Map<number, GitHubCiJob[]>([
+    [
+      200,
+      [
+        {
+          name: "policy",
+          status: "completed",
+          conclusion: "success",
+          started_at: "2026-11-24T13:20:58Z",
+          completed_at: "2026-11-24T13:21:24Z",
+        },
+        {
+          name: "tests",
+          status: "in_progress",
+          conclusion: null,
+          started_at: "2026-11-24T13:20:58Z",
+          completed_at: "0001-01-01T00:00:00Z",
+        },
+        {
+          name: "shared-services-tests",
+          status: "queued",
+          conclusion: null,
+          created_at: "2026-11-24T13:26:20Z",
+          started_at: null,
+          completed_at: null,
+        },
+      ],
+    ],
+  ]);
+
+  const queue = buildMergeQueue({ pulls, ciRuns, jobsByRunId });
+  assert.deepEqual(MergeQueueSnapshotSchema.parse(JSON.parse(JSON.stringify(queue))), queue);
+  const checking = prForBranch(queue, "mvp/eng915-2-device-cutover")!;
+  const now = new Date("2026-11-24T13:28:00Z");
+
+  const [policy, tests, shared] = checking.jobs;
+  assert.equal(ciJobDurationMs(policy!, now), 26_000);
+  assert.equal(ciJobDurationMs(tests!, now), (7 * 60 + 2) * 1000);
+  assert.equal(tests!.completedAt, null, "sentinel 0001-01-01 do GitHub vira null");
+  assert.equal(ciJobDurationMs(shared!, now), 100_000, "job queued conta o tempo de espera por runner");
+  assert.equal(ciRunDurationMs(checking, now), (7 * 60 + 2) * 1000);
 });

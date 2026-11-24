@@ -3,25 +3,50 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import {
+  ciJobDurationMs,
+  ciRunDurationMs,
   prStageBadge,
   type CiJob,
   type MergeQueueSnapshot,
   type PullRequestStatus,
 } from "../shared/queue-status.ts";
+import { formatDuration } from "../shared/release-status.ts";
 import type { ReleaseView } from "../shared/rpc.ts";
-import { retryReleases, useReleaseState } from "./data.ts";
+import { retryReleases, useNow, useReleaseState } from "./data.ts";
 import { Badge, LinkText, PressText, Sha, toneColor } from "./kit.tsx";
 import { QueueLine, SectionLabel, Spin } from "./release-parts.tsx";
 
-function JobRow({ theme, job }: { theme: PluginTheme; job: CiJob }) {
+const SLOW_RUNNING_JOB_MS = 15 * 60_000;
+const SLOW_QUEUED_JOB_MS = 5 * 60_000;
+const SLOW_RUN_MS = 25 * 60_000;
+
+function JobRow({ theme, job, now }: { theme: PluginTheme; job: CiJob; now: Date }) {
+  const duration = ciJobDurationMs(job, now);
+  const slow =
+    duration !== null &&
+    ((job.state === "running" && duration >= SLOW_RUNNING_JOB_MS) ||
+      (job.state === "queued" && duration >= SLOW_QUEUED_JOB_MS));
   const color =
     job.state === "success"
       ? theme.colors.statusSuccess
       : job.state === "failure"
         ? theme.colors.statusDanger
-        : job.state === "running"
-          ? theme.colors.accent
-          : theme.colors.foregroundMuted;
+        : slow
+          ? theme.colors.statusWarning
+          : job.state === "running"
+            ? theme.colors.accent
+            : theme.colors.foregroundMuted;
+  const timing =
+    job.state === "queued"
+      ? duration !== null
+        ? `fila ${formatDuration(duration)}`
+        : "na fila"
+      : formatDuration(duration);
+  const timingColor = slow
+    ? theme.colors.statusWarning
+    : job.state === "running"
+      ? theme.colors.accent
+      : theme.colors.foregroundMuted;
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 3 }}>
       {job.state === "running" ? (
@@ -36,6 +61,11 @@ function JobRow({ theme, job }: { theme: PluginTheme; job: CiJob }) {
       <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 12.5, flex: 1, minWidth: 0 }}>
         {job.name}
       </Text>
+      {timing ? (
+        <Text style={{ color: timingColor, fontSize: 11.5, fontVariant: ["tabular-nums"] }}>
+          {timing}
+        </Text>
+      ) : null}
       {job.url ? <LinkText theme={theme} href={job.url} label="log" muted /> : null}
     </View>
   );
@@ -60,10 +90,18 @@ export function QueueBody({
   pr: PullRequestStatus;
   openReleases: (() => void) | null;
 }) {
+  const active =
+    pr.ciState === "running" ||
+    pr.ciState === "queued" ||
+    pr.jobs.some((job) => job.state === "running" || job.state === "queued");
+  const now = useNow(active ? 1_000 : 15_000);
   const badge = prStageBadge(pr);
   const ahead = aheadSummary(queue, pr);
   const batch = pr.batchPrNumber ? (queue?.batches.find((item) => item.prNumber === pr.batchPrNumber) ?? null) : null;
   const jobsTitle = pr.stage === "checking" ? "Jobs do ci-queue" : "Jobs do CI";
+  const runElapsed = ciRunDurationMs(pr, now);
+  const runSlow = active && runElapsed !== null && runElapsed >= SLOW_RUN_MS;
+  const runElapsedText = formatDuration(runElapsed);
   return (
     <View>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -71,8 +109,21 @@ export function QueueBody({
         <Text style={{ color: theme.colors.foreground, fontWeight: "600", fontSize: 13.5 }}>{`PR #${pr.number}`}</Text>
         <Badge theme={theme} tone={badge.tone} label={badge.label} />
         <View style={{ flex: 1 }} />
+        {runElapsedText ? (
+          <Text
+            style={{
+              color: runSlow ? theme.colors.statusWarning : theme.colors.foregroundMuted,
+              fontSize: 11.5,
+              fontVariant: ["tabular-nums"],
+            }}
+          >
+            {runElapsedText}
+          </Text>
+        ) : null}
         {pr.total > 0 ? (
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{`${pr.done}/${pr.total}`}</Text>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"] }}>
+            {`${pr.done}/${pr.total}`}
+          </Text>
         ) : null}
       </View>
 
@@ -105,7 +156,7 @@ export function QueueBody({
           <SectionLabel theme={theme}>{jobsTitle}</SectionLabel>
           <View>
             {pr.jobs.map((job) => (
-              <JobRow key={job.name} theme={theme} job={job} />
+              <JobRow key={job.name} theme={theme} job={job} now={now} />
             ))}
           </View>
         </>

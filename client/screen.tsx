@@ -8,7 +8,7 @@ import { copyText, Icon, Loading, ScrollView, useToast } from "@getpaseo/plugin/
 import { openExternalUrl } from "@getpaseo/plugin/client";
 import { useEffect, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
-import { prStageBadge, queuedPrs, type MergeQueueSnapshot } from "../shared/queue-status.ts";
+import { ciRunDurationMs, prStageBadge, queuedPrs, type MergeQueueSnapshot } from "../shared/queue-status.ts";
 import {
   commitUrl,
   freshness,
@@ -363,7 +363,7 @@ function VerdictsPanel({ theme, view, compact, now }: { theme: PluginTheme; view
   );
 }
 
-function MergeQueuePanel({ theme, queue }: { theme: PluginTheme; queue: MergeQueueSnapshot | undefined }) {
+function MergeQueuePanel({ theme, queue, now }: { theme: PluginTheme; queue: MergeQueueSnapshot | undefined; now: Date }) {
   const items = queuedPrs(queue);
   if (!items.length && !queue?.batches.length) return null;
   const count = items.length;
@@ -372,6 +372,7 @@ function MergeQueuePanel({ theme, queue }: { theme: PluginTheme; queue: MergeQue
       <View style={{ gap: 8 }}>
         {items.map((pr) => {
           const badge = prStageBadge(pr);
+          const elapsed = formatShortDuration(ciRunDurationMs(pr, now));
           const detail =
             pr.stage === "checking" && pr.runningJobs.length
               ? `rodando: ${pr.runningJobs.join(", ")}`
@@ -397,6 +398,11 @@ function MergeQueuePanel({ theme, queue }: { theme: PluginTheme; queue: MergeQue
               <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11.5, maxWidth: 220 }}>
                 {pr.total > 0 && pr.stage === "checking" ? `${pr.done}/${pr.total} · ${detail}` : detail}
               </Text>
+              {elapsed ? (
+                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5, fontVariant: ["tabular-nums"] }}>
+                  {elapsed}
+                </Text>
+              ) : null}
               {pr.runUrl ? <LinkText theme={theme} href={pr.runUrl} label="CI" muted /> : null}
               <LinkText theme={theme} href={pr.url} label="PR" />
             </View>
@@ -482,7 +488,7 @@ export function ReleasesScreen({ theme, layout, params, navigation }: PluginScre
           </Panel>
         ) : (
           <>
-            <MergeQueuePanel theme={theme} queue={snapshot.queue} />
+            <MergeQueuePanel theme={theme} queue={snapshot.queue} now={now} />
             <View style={{ flexDirection: compact ? "column" : "row", gap: 16, alignItems: "flex-start" }}>
               <View style={{ flex: compact ? undefined : 1, alignSelf: "stretch", minWidth: 0 }}>
                 {featured ? (
