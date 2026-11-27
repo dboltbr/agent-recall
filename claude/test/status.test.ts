@@ -52,19 +52,19 @@ test("formatClaudeStatusLine e formatClaudeFullStatus: paridade com Paseo (PR, c
 
   assert.equal(
     formatClaudeStatusLine(healthySnap, { branch: "main", now: NOW }),
-    "🚀 PR #273 +1 · deploy [✓pins ✓marketing ⟳console]",
+    "🚀 #273 release-711-blocked +1 · deploy [✓pins ✓marketing ⟳console]",
   );
   assert.equal(
     formatClaudeStatusLine(healthySnap, { branch: "fix/account-activation-migration-db", now: NOW }),
-    "🔀 PR #264 · fila #1",
+    "🔀 #264 account-activation-migr… · fila #1",
   );
 
   const full = formatClaudeFullStatus(healthySnap, { branch: "fix/account-activation-migration-db", now: NOW });
-  assert.match(full, /### 🚀 PR #273 \+1 — \*\*em andamento\*\*/);
+  assert.match(full, /### 🚀 #273 release-711-blocked \+1 — \*\*em andamento\*\*/);
   assert.match(full, /✓ pins · ✓ marketing · ⟳ console/);
   assert.doesNotMatch(full, /Runners:/, "runners ociosos não poluem o status");
   assert.doesNotMatch(full, /push do agente/, "sem frase verbosa 'push do agente'");
-  assert.match(full, /PR #264 · fila #1/);
+  assert.match(full, /#264 account-activation-migr… · fila #1/);
 
   const offlineSnap = buildSnapshot({
     repository: "dboltbr/dbolt",

@@ -3,7 +3,7 @@
 // release-watch notes. The Paseo UI (via `shared/release-status.ts`, a sync copy) and the
 // OpenChamber extension import it; `core/release-fetch.ts` is the fetcher that feeds it.
 import { z } from "zod";
-import { MergeQueueSnapshotSchema, type MergeQueueSnapshot, type PullRequestStatus } from "./queue-status.ts";
+import { MergeQueueSnapshotSchema, prName, type MergeQueueSnapshot, type PullRequestStatus } from "./queue-status.ts";
 import { parseAgentSession, sameSession, toSessionRef } from "./trailer.ts";
 import type { Note, SessionRef } from "./types.ts";
 
@@ -281,7 +281,7 @@ export const VERDICT_LABELS: Record<Verdict, string> = {
   published: "publicado",
   reverted: "revertido",
   red: "vermelho",
-  inconclusive: "inconclusivo",
+  inconclusive: "sem veredito",
   failed: "falhou",
   cancelled: "cancelado",
   none: "sem publicação",
@@ -884,7 +884,7 @@ export function waitingFor(snapshot: ReleaseSnapshot, release: Release): string 
   return null;
 }
 
-const WATCH_VERDICT_LABELS: Readonly<Record<string, string>> = { green: "verde", red: "vermelho", inconclusive: "inconclusivo" };
+const WATCH_VERDICT_LABELS: Readonly<Record<string, string>> = { green: "verde", red: "vermelho", inconclusive: "sem veredito" };
 
 /**
  * The open watch's phase from its progress, pt-BR: `implantando`, `observando · faltam 7m`,
@@ -1029,20 +1029,27 @@ export function releaseTime(at: string | null): string {
 }
 
 /**
- * Compact identifier tying a release to its pull request(s): `PR #275`, `PR #275 +1` for a
- * Mergify batch, or `r712` when the run has no PR (manual dispatch / direct push) so a workflow
- * run number never looks like a PR number.
+ * Human identifier tying a release to its pull request(s): `#901 door-form-drawer`,
+ * `#901 door-form-drawer +1` for a Mergify batch, or `r712` when the run has no PR (manual
+ * dispatch / direct push) so a workflow run number never looks like a PR number.
  */
 export function releaseIdLabel(release: Pick<Release, "number"> & { readonly prs?: readonly ReleasePr[] }): string {
   const prs = release.prs ?? [];
-  if (prs.length === 1) return `PR #${prs[0]!.number}`;
-  if (prs.length > 1) return `PR #${prs[0]!.number} +${prs.length - 1}`;
-  return `r${release.number}`;
+  if (!prs.length) return `r${release.number}`;
+  const head = prName(prs[0]!);
+  return prs.length > 1 ? `${head} +${prs.length - 1}` : head;
+}
+
+/** Number-only identifier (`#901`, `#901 +1`, `r712`) for meta rows that already name the branch. */
+export function releaseNumberLabel(release: Pick<Release, "number"> & { readonly prs?: readonly ReleasePr[] }): string {
+  const prs = release.prs ?? [];
+  if (!prs.length) return `r${release.number}`;
+  return prs.length > 1 ? `#${prs[0]!.number} +${prs.length - 1}` : `#${prs[0]!.number}`;
 }
 
 /**
- * The primary label shown across surfaces: `PR #275`, `PR #275 +1` (batch), or `r712` (no PR).
- * Dates are omitted since releases ship every day; time and run number live in `releaseMeta`.
+ * The primary label shown across surfaces: `#901 door-form-drawer`, `… +1` (batch), or `r712` (no
+ * PR). Dates are omitted since releases ship every day; time and run number live in `releaseMeta`.
  */
 export function releaseLabel(release: Pick<Release, "number"> & { readonly prs?: readonly ReleasePr[] }): string {
   return releaseIdLabel(release);
@@ -1084,10 +1091,11 @@ function compactStepLabel(step: Step): string {
 }
 
 /**
- * Compact pill & header label: `PR #275 · img 3/9` while active, `PR #275 · faltam 7m` while the
- * watch observes, `PR #275 · verde` after, or `r712 · …` without a PR.
+ * Compact pill & header label: `#275 door-form · img 3/9` while active, `… · faltam 7m` while the
+ * watch observes, `… · verde` after, or `r712 · …` without a PR. `verdict: false` drops the verdict
+ * word of a finished release, for surfaces whose icon already says it (`verdictMark`).
  */
-export function pillLabel(release: Release, now: Date = new Date()): string {
+export function pillLabel(release: Release, now: Date = new Date(), verdict = true): string {
   const id = releaseIdLabel(release);
   if (isActive(release)) {
     if (release.status === "queued") return `${id} · fila`;
@@ -1096,12 +1104,12 @@ export function pillLabel(release: Release, now: Date = new Date()): string {
     const step = release.current ? stepOf(release, release.current) : null;
     return step ? `${id} · ${compactStepLabel(step)}` : id;
   }
-  return release.verdict ? `${id} · ${VERDICT_LABELS[release.verdict]}` : id;
+  return verdict && release.verdict ? `${id} · ${VERDICT_LABELS[release.verdict]}` : id;
 }
 
-/** Sidebar footer text: `PR #275 · deploy`, with ` (+1)` when other releases are also in flight. */
-export function footerLabel(release: Release, now: Date = new Date(), others = 0): string {
-  const base = pillLabel(release, now);
+/** Sidebar footer text: `#275 door-form · deploy`, with ` (+1)` when other releases are also in flight. */
+export function footerLabel(release: Release, now: Date = new Date(), others = 0, verdict = true): string {
+  const base = pillLabel(release, now, verdict);
   return others > 0 ? `${base} (+${others})` : base;
 }
 
@@ -1265,7 +1273,7 @@ export function verdictDetail(release: Release): string {
       return "publicado em produção";
     case "inconclusive": {
       const missing = missingEvidence(release);
-      return missing ? `inconclusivo · faltou ${missing}` : "inconclusivo";
+      return missing ? `sem veredito · faltou ${missing}` : "sem veredito";
     }
     case "cancelled":
       return "cancelado (substituído por um push mais novo)";

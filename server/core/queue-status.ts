@@ -378,6 +378,8 @@ export interface RowBadgeDescriptor {
   readonly icon: string;
   readonly label: string;
   readonly tone: BadgeTone;
+  /** What the icon stands for, read aloud: `#901 door-form-drawer · verde`. */
+  readonly accessibilityLabel?: string;
 }
 
 /** Compact badge for Paseo's sidebar workspace meta row (`WorkspaceRowBadge`). Only merge-queue states. */
@@ -401,28 +403,45 @@ export function prRowBadge(pr: PullRequestStatus): RowBadgeDescriptor | null {
   }
 }
 
-/** Composer pill / header button label for a PR. */
+const PR_SLUG_MAX = 24;
+const CONVENTIONAL_PREFIX = /^[a-z]+(?:\([^)]*\))?!?:\s*/i;
+
+/**
+ * Human name of a PR: `#901 door-form-drawer` — the branch without its `feat/`, `lane-b/`, …
+ * prefix (the title, minus `feat(web):`, when the branch is empty), cut at 24 characters. A
+ * Mergify batch branch is a hash, not a name: just `#240`.
+ */
+export function prName(pr: { readonly number: number; readonly branch?: string; readonly title?: string }): string {
+  if (pr.branch && isMergifyBatchBranch(pr.branch)) return `#${pr.number}`;
+  const branch = pr.branch?.split("/").filter(Boolean).at(-1) ?? "";
+  const slug = (branch || (pr.title ?? "").replace(CONVENTIONAL_PREFIX, "")).trim();
+  if (!slug) return `#${pr.number}`;
+  return `#${pr.number} ${slug.length > PR_SLUG_MAX ? `${slug.slice(0, PR_SLUG_MAX - 1).trimEnd()}…` : slug}`;
+}
+
+/** Composer pill / header button label for a PR: `#228 door-form-drawer · queue 2/3`. */
 export function prPillLabel(pr: PullRequestStatus): string {
+  const id = prName(pr);
   switch (pr.stage) {
     case "checking":
-      if (pr.ciState === "failure") return `PR #${pr.number} · queue falhou`;
-      if (pr.ciState === "success") return `PR #${pr.number} · queue ok`;
-      if (pr.total > 0) return `PR #${pr.number} · queue ${pr.done}/${pr.total}`;
-      return `PR #${pr.number} · ci-queue`;
+      if (pr.ciState === "failure") return `${id} · queue falhou`;
+      if (pr.ciState === "success") return `${id} · queue ok`;
+      if (pr.total > 0) return `${id} · queue ${pr.done}/${pr.total}`;
+      return `${id} · ci-queue`;
     case "queued":
-      return pr.position ? `PR #${pr.number} · fila #${pr.position}` : `PR #${pr.number} · na fila`;
+      return pr.position ? `${id} · fila #${pr.position}` : `${id} · na fila`;
     case "dequeued":
-      return `PR #${pr.number} · ejetado`;
+      return `${id} · ejetado`;
     case "waiting":
-      if (pr.ciState === "failure") return `PR #${pr.number} · ci-pr falhou`;
-      if (pr.ciState === "running") return `PR #${pr.number} · ci-pr`;
-      return `PR #${pr.number} · aguardando fila`;
+      if (pr.ciState === "failure") return `${id} · ci-pr falhou`;
+      if (pr.ciState === "running") return `${id} · ci-pr`;
+      return `${id} · aguardando fila`;
     case "open":
-      if (pr.ciState === "failure") return `PR #${pr.number} · ci falhou`;
-      if (pr.ciState === "running") return `PR #${pr.number} · ci rodando`;
-      if (pr.ciState === "queued") return `PR #${pr.number} · ci na fila`;
-      if (pr.ciState === "success") return `PR #${pr.number} · ci ok`;
-      return `PR #${pr.number}`;
+      if (pr.ciState === "failure") return `${id} · ci falhou`;
+      if (pr.ciState === "running") return `${id} · ci rodando`;
+      if (pr.ciState === "queued") return `${id} · ci na fila`;
+      if (pr.ciState === "success") return `${id} · ci ok`;
+      return id;
   }
 }
 
@@ -455,10 +474,10 @@ export function queueFooterLabel(queue: MergeQueueSnapshot | null | undefined): 
   const extra = active.length > 1 ? ` +${active.length - 1}` : "";
   if (head.stage === "checking") {
     const prog = head.total > 0 ? ` ${head.done}/${head.total}` : "";
-    return `Fila · #${head.number}${prog}${extra}`;
+    return `Fila · ${prName(head)}${prog}${extra}`;
   }
-  if (head.stage === "dequeued") return `Fila · #${head.number} ejetado${extra}`;
-  return `Fila · #${head.number}${extra}`;
+  if (head.stage === "dequeued") return `Fila · ${prName(head)} ejetado${extra}`;
+  return `Fila · ${prName(head)}${extra}`;
 }
 
 /** Elapsed time of a CI job: running ticks from `startedAt`, queued ticks wait from `createdAt`, finished is frozen. */

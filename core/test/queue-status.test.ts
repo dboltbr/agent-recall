@@ -13,6 +13,7 @@ import {
   prPillLabel,
   prRowBadge,
   queuedPrs,
+  prName,
   queueFooterLabel,
   type GitHubCiJob,
   type GitHubCiRun,
@@ -88,13 +89,13 @@ test("buildMergeQueue: batch em ci-queue, fila ordenada, ejetado, aguardando e P
   assert.equal(checking.total, 3);
   assert.deepEqual(checking.runningJobs, ["tests"]);
   assert.deepEqual(prRowBadge(checking), { icon: "GitMerge", label: "queue 2/3", tone: "info" });
-  assert.equal(prPillLabel(checking), "PR #228 · queue 2/3");
+  assert.equal(prPillLabel(checking), "#228 c-historico-handoff · queue 2/3");
 
   const queued = prForBranch(queue, "chore/deps-infra-upgrades")!;
   assert.equal(queued.stage, "queued");
   assert.equal(queued.position, 2);
   assert.deepEqual(prRowBadge(queued), { icon: "Clock", label: "fila #2", tone: "info" });
-  assert.equal(prPillLabel(queued), "PR #226 · fila #2");
+  assert.equal(prPillLabel(queued), "#226 deps-infra-upgrades · fila #2");
 
   const waiting = prForBranch(queue, "fix/eng-743-icone")!;
   assert.equal(waiting.stage, "waiting");
@@ -107,13 +108,13 @@ test("buildMergeQueue: batch em ci-queue, fila ordenada, ejetado, aguardando e P
   const open = prForBranch(queue, "feat/eng-650-falar-portaria")!;
   assert.equal(open.stage, "open");
   assert.equal(prRowBadge(open), null, "PR fora da fila não duplica os checks nativos da sidebar");
-  assert.equal(prPillLabel(open), "PR #231 · ci rodando");
+  assert.equal(prPillLabel(open), "#231 eng-650-falar-portaria · ci rodando");
 
   assert.deepEqual(
     queuedPrs(queue).map((item) => item.number),
     [228, 226, 177, 145],
   );
-  assert.equal(queueFooterLabel(queue), "Fila · #228 2/3 +3");
+  assert.equal(queueFooterLabel(queue), "Fila · #228 c-historico-handoff 2/3 +3");
 });
 
 test("prForSession casa PR pelo trailer Agent-Session do head commit mesmo em outra branch", () => {
@@ -196,4 +197,13 @@ test("ciJobDurationMs e ciRunDurationMs calculam duração concluída, em andame
   assert.equal(tests!.completedAt, null, "sentinel 0001-01-01 do GitHub vira null");
   assert.equal(ciJobDurationMs(shared!, now), 100_000, "job queued conta o tempo de espera por runner");
   assert.equal(ciRunDurationMs(checking, now), (7 * 60 + 2) * 1000);
+});
+
+test("prName: a branch sem prefixo diz o que a PR é; branch vazia cai no título, lote do Mergify fica só no número", () => {
+  assert.equal(prName({ number: 901, branch: "door-form-drawer" }), "#901 door-form-drawer");
+  assert.equal(prName({ number: 894, branch: "lane-b/4b-search-index" }), "#894 4b-search-index");
+  assert.equal(prName({ number: 857, branch: "chore/ci-queue-no-retry-and-paseo-watch" }), "#857 ci-queue-no-retry-and-p…", "corta em 24 caracteres");
+  assert.equal(prName({ number: 240, branch: "mergify/merge-queue/d3f8842323", title: "merge queue: embarking #228 and #229" }), "#240", "hash do lote não é nome");
+  assert.equal(prName({ number: 813, branch: "", title: "feat(web): short query params" }), "#813 short query params");
+  assert.equal(prName({ number: 7, branch: "" }), "#7");
 });

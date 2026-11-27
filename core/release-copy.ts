@@ -1,7 +1,7 @@
 // pt-BR copy and layout numbers of the release surfaces (popover, timeline card, Releases screen),
 // derived from the snapshot. Pure and runtime-neutral: the Paseo client (`shared/release-copy.ts`)
 // and the OpenChamber extension read the same strings.
-import type { RowBadgeDescriptor } from "./queue-status.ts";
+import type { BadgeTone, RowBadgeDescriptor } from "./queue-status.ts";
 import {
   formatAgo,
   formatDuration,
@@ -10,12 +10,14 @@ import {
   imageJobs,
   isActive,
   missingEvidence,
+  pillLabel,
   freezeLabel,
   PREVIOUS_INVESTIGATION,
   PREVIOUS_WATCH,
   queueGroups,
   RECENT_VERDICT_MS,
   releaseIdLabel,
+  releaseNumberLabel,
   revertSummary,
   rollbackLabel,
   STEP_LABELS,
@@ -138,9 +140,42 @@ export function runnerAlert(snapshot: ReleaseSnapshot): { tone: Tone; text: stri
   if (waiting) return { tone: "warn", text: waiting };
   return null;
 }
-/** Compact badge for Paseo's sidebar workspace meta row (`WorkspaceRowBadge`). */
+/**
+ * The verdict at a glance, the one icon table of every surface: a circled green check when the
+ * vigia saw no regression, a bare grey check when it gave no verdict, the undo arrow for a revert,
+ * a red cross for red or failed. The word lives in `VERDICT_LABELS`, for tooltips and detail.
+ */
+export function verdictMark(release: Release): { icon: string; tone: Tone } {
+  if (release.status === "queued") return { icon: "Clock", tone: "muted" };
+  if (isActive(release)) return { icon: "LoaderCircle", tone: "run" };
+  switch (release.verdict) {
+    case "green":
+    case "published":
+      return { icon: "CircleCheck", tone: "ok" };
+    case "inconclusive":
+      return { icon: "Check", tone: "muted" };
+    case "reverted":
+      return { icon: "Undo2", tone: "warn" };
+    case "red":
+    case "failed":
+      return { icon: "CircleX", tone: "bad" };
+    case "cancelled":
+      return { icon: "CircleSlash", tone: "muted" };
+    case "none":
+      return { icon: "CircleMinus", tone: "muted" };
+    default:
+      return { icon: "CircleDashed", tone: "muted" };
+  }
+}
+
+const BADGE_TONES: Record<Tone, BadgeTone> = { ok: "success", bad: "danger", warn: "warning", run: "info", muted: "muted" };
+
+/**
+ * Compact badge for Paseo's sidebar workspace meta row (`WorkspaceRowBadge`): `#901 · img 2/3`
+ * while it runs, then the verdict icon beside `#901` for two hours.
+ */
 export function releaseRowBadge(release: Release, now: Date = new Date()): RowBadgeDescriptor | null {
-  const id = releaseIdLabel(release);
+  const id = releaseNumberLabel(release);
   if (isActive(release)) {
     if (release.status === "queued") return { icon: "Clock", label: `${id} · fila`, tone: "info" };
     if (release.current === "images") {
@@ -155,24 +190,26 @@ export function releaseRowBadge(release: Release, now: Date = new Date()): RowBa
     const label = release.current ? STEP_LABELS[release.current] : "release";
     return { icon: "Rocket", label: `${id} · ${label}`, tone: "info" };
   }
-  if (release.verdict === "cancelled" || release.verdict === "none") return null;
+  if (!release.verdict || release.verdict === "cancelled" || release.verdict === "none") return null;
   const ended = release.completedAt ? Date.parse(release.completedAt) : Number.NaN;
   if (!Number.isFinite(ended) || now.getTime() - ended > RECENT_VERDICT_MS) return null;
-  switch (release.verdict) {
-    case "green":
-      return { icon: "Rocket", label: `${id} · verde`, tone: "success" };
-    case "published":
-      return { icon: "Rocket", label: `${id} · publicado`, tone: "success" };
-    case "reverted":
-      return { icon: "Undo2", label: `${id} · revertido`, tone: "warning" };
-    case "red":
-    case "failed":
-      return { icon: "CircleX", label: `${id} · ${VERDICT_LABELS[release.verdict]}`, tone: "danger" };
-    case "inconclusive":
-      return { icon: "Rocket", label: `${id} · inconclusivo`, tone: "muted" };
-    default:
-      return null;
-  }
+  const mark = verdictMark(release);
+  return {
+    icon: mark.icon,
+    label: id,
+    tone: BADGE_TONES[mark.tone],
+    accessibilityLabel: `${releaseIdLabel(release)} · ${VERDICT_LABELS[release.verdict]}`,
+  };
+}
+
+/**
+ * Tooltip of the composer pill and header button: `Release: #901 door-form · deploy` in flight,
+ * `Release #901 door-form — vigia sem veredito · faltou Sentry` once the icon shows the verdict.
+ */
+export function releaseTooltip(release: Release, now: Date = new Date()): string {
+  if (isActive(release)) return `Release: ${pillLabel(release, now)}`;
+  const what = verdictBanner(release)?.text ?? (release.verdict ? VERDICT_LABELS[release.verdict] : "concluída");
+  return `Release ${releaseIdLabel(release)} — ${what}`;
 }
 
 /** `Paseo “FFMPEG 9” · há 1 h`, or null without a trailer. */
@@ -461,33 +498,12 @@ export function verdictBanner(release: Release): { tone: Tone; text: string; lin
       return { tone: "bad", text: release.failedJob ? `${release.failedJob.name} falhou` : "o run falhou", link: "log" };
     case "inconclusive": {
       const missing = missingEvidence(release);
-      return { tone: "muted", text: missing ? `vigia inconclusivo · faltou ${missing}` : "vigia inconclusivo", link: "signals" };
+      return { tone: "muted", text: missing ? `vigia sem veredito · faltou ${missing}` : "vigia sem veredito", link: "signals" };
     }
     case "cancelled":
       return { tone: "muted", text: "cancelado (substituído por um push mais novo)", link: null };
     default:
       return null;
-  }
-}
-
-/** Icon of the collapsed one-line release: the verdict at a glance (failures red, reverts yellow). */
-export function releaseLineIcon(release: Release): string {
-  if (isActive(release)) return "LoaderCircle";
-  switch (release.verdict) {
-    case "green":
-    case "published":
-      return "CircleCheck";
-    case "red":
-    case "failed":
-      return "CircleX";
-    case "reverted":
-      return "Undo2";
-    case "cancelled":
-      return "CircleSlash";
-    case "none":
-      return "CircleMinus";
-    default:
-      return "CircleDashed";
   }
 }
 

@@ -6,15 +6,13 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { Loading } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { runnerAlert, verdictBanner, watchUrl } from "../shared/release-copy.ts";
+import { runnerAlert, verdictBanner, verdictMark, watchUrl } from "../shared/release-copy.ts";
 import { isActive, queueSummary, releaseLabel, waitingFor, type Release } from "../shared/release-status.ts";
 import type { ReleaseView } from "../shared/rpc.ts";
 import { agentTitle, retryReleases, useNow, useReleaseState } from "./data.ts";
 import { Banner, LinkText, PressText } from "./kit.tsx";
 import { incidentLinks, localAgent, type OpenAgent } from "./navigate.ts";
 import { CommitLine, OtherReleases, PusherLine, QueueLine, ReleaseHeader, SectionLabel, Signals, StepList } from "./release-parts.tsx";
-
-const BANNER_ICONS = { ok: "ShieldCheck", bad: "CircleX", warn: "Undo2", run: "Info", muted: "Info" } as const;
 
 /** Title of the pusher when it is an agent of this daemon. */
 export function pusherTitle(view: ReleaseView, release: Release): string | null {
@@ -31,7 +29,7 @@ export function VerdictBanner({ theme, release }: { theme: PluginTheme; release:
     <Banner
       theme={theme}
       tone={banner.tone}
-      icon={BANNER_ICONS[banner.tone]}
+      icon={verdictMark(release).icon}
       text={banner.text}
       link={href ? { label: banner.link === "log" ? "ver log" : "ver sinais", href } : null}
     />

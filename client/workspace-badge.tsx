@@ -14,5 +14,5 @@ export function WorkspacePipelineBadge({ workspaceId }: PluginWorkspaceRowBadgeI
   const now = useNow(30_000);
   const badge = selectWorkspaceRowBadge(view, workspaceId, branch, now);
   if (!badge) return null;
-  return <WorkspaceRowBadge icon={badge.icon} label={badge.label} tone={badge.tone} />;
+  return <WorkspaceRowBadge icon={badge.icon} label={badge.label} tone={badge.tone} accessibilityLabel={badge.accessibilityLabel} />;
 }

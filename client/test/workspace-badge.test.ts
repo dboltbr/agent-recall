@@ -127,11 +127,11 @@ test("selectWorkspaceRowBadge: release ativa vence fila; fila vence release term
     label: "fila #2",
     tone: "info",
   });
-  assert.deepEqual(selectWorkspaceRowBadge(view, "wks-699", "main", NOW), {
-    icon: "Rocket",
-    label: "r699 · inconclusivo",
-    tone: "muted",
-  });
+  assert.deepEqual(
+    selectWorkspaceRowBadge(view, "wks-699", "main", NOW),
+    { icon: "Check", label: "r699", tone: "muted", accessibilityLabel: "r699 · sem veredito" },
+    "sem veredito é o check cinza, sem a palavra no rótulo",
+  );
   assert.equal(selectWorkspaceRowBadge(view, "wks-open", "feat/open-only", NOW), null);
 });
 
@@ -167,7 +167,7 @@ test("visibleSteps oculta verify mesmo com release ativa quando não há verify-
   };
   assert.deepEqual(selectWorkspaceRowBadge(view, "wks-275", "eng-1017-ksm-deleting", NOW), {
     icon: "Rocket",
-    label: "PR #275 · img 1/2",
+    label: "#275 · img 1/2",
     tone: "info",
   });
 });
@@ -259,7 +259,7 @@ test("selectWorkspaceRowBadge: release mais recente vence PR antigo ejetado, mas
   };
   assert.deepEqual(
     selectWorkspaceRowBadge(viewA, "wks-a", "feat/openbao", NOW),
-    { icon: "Rocket", label: "PR #283 · publicado", tone: "success" },
+    { icon: "CircleCheck", label: "#283", tone: "success", accessibilityLabel: "#283 console-contract-wait-d… · publicado" },
     "PR ejetado mais antigo não sobrepõe release mais recente",
   );
 

@@ -15,6 +15,7 @@ import {
   releaseForSession,
   releaseHandoffs,
   releaseIdLabel,
+  releaseNumberLabel,
   releaseLabel,
   releaseMeta,
   releaseStamp,
@@ -153,15 +154,15 @@ test("inconclusivo diz o que faltou, do check run do vigia (sem nota)", () => {
   assert.equal(release.verdict, "inconclusive");
   assert.equal(
     verdictDetail(release),
-    "inconclusivo · faltou implantação (bouncer 2/3 com o digest novo; pod bouncer-9bchs preso terminando no nó fdx-krl-vm desde 20:43 UTC (nó fora do ar?)) · Sentry (a janela do Sentry não fechou)",
+    "sem veredito · faltou implantação (bouncer 2/3 com o digest novo; pod bouncer-9bchs preso terminando no nó fdx-krl-vm desde 20:43 UTC (nó fora do ar?)) · Sentry (a janela do Sentry não fechou)",
   );
   // A snapshot written before `detail` existed reads its reason code in pt-BR.
   const old = { ...release, signals: [{ source: "deployment", label: "implantação", outcome: "inconclusive", reason: "flux-candidate-convergence" }] };
-  assert.equal(verdictDetail(old), "inconclusivo · faltou implantação (o Flux não aplicou a release)");
-  assert.equal(verdictDetail({ ...release, signals: [] }), "inconclusivo");
+  assert.equal(verdictDetail(old), "sem veredito · faltou implantação (o Flux não aplicou a release)");
+  assert.equal(verdictDetail({ ...release, signals: [] }), "sem veredito");
   // The issue count rides after the code; the code still reads in pt-BR.
   const counted = { ...release, signals: [{ source: "sentry", label: "Sentry", outcome: "inconclusive", reason: "sentry-window-open · 1 issue nova" }] };
-  assert.equal(verdictDetail(counted), "inconclusivo · faltou Sentry (a janela do Sentry não fechou · 1 issue nova)");
+  assert.equal(verdictDetail(counted), "sem veredito · faltou Sentry (a janela do Sentry não fechou · 1 issue nova)");
 });
 
 test("release em andamento: verificação feita, imagens 3/9, resto pendente", () => {
@@ -197,6 +198,7 @@ test("veredito verde: o watch passou", () => {
     ["done", "done", "done", "done", "done"],
   );
   assert.equal(pillLabel(release), "r171 · verde");
+  assert.equal(pillLabel(release, NOW, false), "r171", "o ícone diz o veredito; o rótulo fica só com a release");
   assert.equal(progress(release), 1);
 });
 
@@ -468,7 +470,7 @@ test("formatação pt-BR de durações e tempo relativo", () => {
   assert.equal(VERIFY_DONE.length, 4);
 });
 
-test("releaseStamp, releaseTime, releaseLabel e releaseMeta: PR primeiro, sem data no rótulo", () => {
+test("releaseStamp, releaseTime, releaseLabel e releaseMeta: PR pelo nome da branch, sem data no rótulo", () => {
   assert.equal(releaseStamp("2026-10-28T17:49:30Z"), "28/10 14:49");
   assert.equal(releaseStamp("2026-10-28T02:05:00Z"), "27/10 23:05", "antes das 3 h UTC ainda é o dia anterior");
   assert.equal(releaseStamp("2026-10-28T03:00:00Z"), "28/10 00:00", "meia-noite em h23, não 24:00");
@@ -477,7 +479,9 @@ test("releaseStamp, releaseTime, releaseLabel e releaseMeta: PR primeiro, sem da
   assert.equal(releaseTime("2026-10-28T17:49:30Z"), "14:49");
   assert.equal(releaseTime(null), "");
   assert.equal(releaseLabel({ number: 190 }), "r190");
-  assert.equal(releaseIdLabel({ number: 712, prs: [{ number: 275, branch: "eng-1017-ksm-deleting" }] }), "PR #275");
+  assert.equal(releaseIdLabel({ number: 712, prs: [{ number: 275, branch: "eng-1017-ksm-deleting" }] }), "#275 eng-1017-ksm-deleting");
+  assert.equal(releaseNumberLabel({ number: 712, prs: [{ number: 275, branch: "eng-1017-ksm-deleting" }] }), "#275");
+  assert.equal(releaseNumberLabel({ number: 712 }), "r712");
   assert.equal(
     releaseIdLabel({
       number: 712,
@@ -486,7 +490,7 @@ test("releaseStamp, releaseTime, releaseLabel e releaseMeta: PR primeiro, sem da
         { number: 274, branch: "fix-review-recheck-batches" },
       ],
     }),
-    "PR #275 +1",
+    "#275 eng-1017-ksm-deleting +1",
   );
   assert.equal(releaseMeta({ number: 190, startedAt: "2026-10-28T17:49:00Z", createdAt: "2026-10-28T17:48:00Z" }), "release #190 · 14:49");
   assert.equal(releaseMeta({ number: 190, startedAt: null, createdAt: "2026-10-28T17:48:00Z" }), "release #190 · 14:48", "sem início usa a criação");
@@ -509,9 +513,10 @@ test("release moderna sem verify-production: verify já nasce skipped, current v
   });
   assert.equal(stepOf(release, "verify").state, "skipped");
   assert.equal(release.current, "images");
-  assert.equal(pillLabel(release, NOW), "PR #275 · img 1/3");
-  assert.equal(footerLabel(release, NOW, 0), "PR #275 · img 1/3");
-  assert.equal(footerLabel(release, NOW, 1), "PR #275 · img 1/3 (+1)");
+  assert.equal(pillLabel(release, NOW), "#275 eng-1017-ksm-deleting · img 1/3");
+  assert.equal(pillLabel(release, NOW, false), "#275 eng-1017-ksm-deleting · img 1/3", "em andamento a etapa fica mesmo sem a palavra do veredito");
+  assert.equal(footerLabel(release, NOW, 0), "#275 eng-1017-ksm-deleting · img 1/3");
+  assert.equal(footerLabel(release, NOW, 1), "#275 eng-1017-ksm-deleting · img 1/3 (+1)");
   assert.ok(Math.abs(progress(release) - (1 / 3) / 4) < 1e-9, "progresso conta só as 4 etapas reais");
 });
 

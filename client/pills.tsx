@@ -8,15 +8,13 @@ import type {
   PluginButtonRegistration,
   PluginClientContext,
 } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
-import { View } from "react-native";
-import { prForBranch, prForSession, prPillLabel, prStageBadge, type PullRequestStatus } from "../shared/queue-status.ts";
-import { releaseBadge } from "../shared/release-copy.ts";
+import { prForBranch, prForSession, prPillLabel, type PullRequestStatus } from "../shared/queue-status.ts";
+import { releaseTooltip } from "../shared/release-copy.ts";
 import { isActive, pillLabel, prBeatsFinishedRelease, releaseForSession, type Release } from "../shared/release-status.ts";
 import type { ReleaseView } from "../shared/rpc.ts";
 import { releaseState, subscribeReleases, useReleaseState } from "./data.ts";
 import { directorySnapshot, matchesRepository, subscribeDirectory } from "./directory.ts";
-import { toneColor } from "./kit.tsx";
+import { ButtonIcon } from "./kit.tsx";
 import { hopToAgent, RELEASES_SCREEN, sessionsOfAgent } from "./navigate.ts";
 import { QueuePopover } from "./queue-popover.tsx";
 import { ReleasePopover } from "./release-popover.tsx";
@@ -54,54 +52,25 @@ function targetOfAgent(
   view: ReleaseView | null,
   agentId: string,
   workspaceId: string,
-): { mode: "release"; release: Release; label: string } | { mode: "queue"; pr: PullRequestStatus; label: string } | null {
+): { mode: "release"; release: Release; label: string; title: string } | { mode: "queue"; pr: PullRequestStatus; label: string; title: string } | null {
   const release = releaseOfAgent(view, agentId);
   if (release && isActive(release)) {
-    return { mode: "release", release, label: pillLabel(release) };
+    return { mode: "release", release, label: pillLabel(release, new Date(), false), title: releaseTooltip(release) };
   }
   const pr = prOfAgent(view, agentId, workspaceId);
   if (pr && (!release || prBeatsFinishedRelease(pr, release))) {
-    return { mode: "queue", pr, label: prPillLabel(pr) };
+    return { mode: "queue", pr, label: prPillLabel(pr), title: `Fila / CI: ${prPillLabel(pr)}` };
   }
   if (release) {
-    return { mode: "release", release, label: pillLabel(release) };
+    return { mode: "release", release, label: pillLabel(release, new Date(), false), title: releaseTooltip(release) };
   }
   return null;
 }
 
-/** Rocket (release) or GitMerge/GitPullRequest (PR/queue) with a status dot in the current tone. */
 function PillIcon(props: PluginButtonIconProps) {
-  const { size, color, theme } = props;
   const { view } = useReleaseState();
   const target = props.context === "agent" ? targetOfAgent(view, props.agentId, props.workspaceId) : null;
-  const iconName =
-    target?.mode === "queue" ? (target.pr.stage === "open" ? "GitPullRequest" : "GitMerge") : "Rocket";
-  const tone =
-    target?.mode === "release"
-      ? releaseBadge(target.release).tone
-      : target?.mode === "queue"
-        ? prStageBadge(target.pr).tone
-        : "muted";
-  return (
-    <View style={{ width: size, height: size }}>
-      <Icon name={iconName} size={size} color={color} />
-      {target ? (
-        <View
-          style={{
-            position: "absolute",
-            right: -1,
-            bottom: -1,
-            width: 7,
-            height: 7,
-            borderRadius: 4,
-            borderWidth: 1,
-            borderColor: theme.colors.surface0,
-            backgroundColor: toneColor(theme, tone),
-          }}
-        />
-      ) : null}
-    </View>
-  );
+  return <ButtonIcon theme={props.theme} size={props.size} color={props.color} target={target} />;
 }
 
 interface Pill {
@@ -109,6 +78,7 @@ interface Pill {
   readonly registration: PluginButtonRegistration;
   mode: PillMode;
   label: string;
+  title: string;
   visible: boolean;
 }
 
@@ -156,10 +126,6 @@ export function startReleasePills(client: PluginClientContext): () => void {
     return { kind: "popover" as const, Content: mode === "release" ? ReleaseContent : QueueContent };
   }
 
-  function titleFor(mode: PillMode, label: string): string {
-    return mode === "release" ? `Release: ${label}` : `Fila / CI: ${label}`;
-  }
-
   function sync(clearBackoff = false): void {
     if (clearBackoff) retryAfter.clear();
     const { view } = releaseState();
@@ -179,10 +145,10 @@ export function startReleasePills(client: PluginClientContext): () => void {
       if (!candidates.has(agent.id)) candidates.set(agent.id, agent.workspaceId);
     }
 
-    const wanted = new Map<string, { workspaceId: string; mode: PillMode; label: string }>();
+    const wanted = new Map<string, { workspaceId: string; mode: PillMode; label: string; title: string }>();
     for (const [agentId, workspaceId] of candidates) {
       const target = targetOfAgent(view, agentId, workspaceId);
-      if (target) wanted.set(agentId, { workspaceId, mode: target.mode, label: target.label });
+      if (target) wanted.set(agentId, { workspaceId, mode: target.mode, label: target.label, title: target.title });
     }
 
     for (const [agentId, pill] of pills) {
@@ -202,20 +168,22 @@ export function startReleasePills(client: PluginClientContext): () => void {
         if (pill.mode !== want.mode) {
           pill.registration.update({
             label: want.label,
-            title: titleFor(want.mode, want.label),
+            title: want.title,
             visible: true,
             behavior: behaviorFor(want.mode),
           });
           pill.mode = want.mode;
           pill.label = want.label;
+          pill.title = want.title;
           pill.visible = true;
-        } else if (pill.label !== want.label || !pill.visible) {
+        } else if (pill.label !== want.label || pill.title !== want.title || !pill.visible) {
           pill.registration.update({
             label: want.label,
-            title: titleFor(want.mode, want.label),
+            title: want.title,
             visible: true,
           });
           pill.label = want.label;
+          pill.title = want.title;
           pill.visible = true;
         }
         continue;
@@ -228,7 +196,7 @@ export function startReleasePills(client: PluginClientContext): () => void {
           workspaceId: want.workspaceId,
           agentId,
           button: {
-            title: titleFor(want.mode, want.label),
+            title: want.title,
             icon: PillIcon,
             label: want.label,
             visible: true,
@@ -240,6 +208,7 @@ export function startReleasePills(client: PluginClientContext): () => void {
           registration,
           mode: want.mode,
           label: want.label,
+          title: want.title,
           visible: true,
         });
         retryAfter.delete(key);

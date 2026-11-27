@@ -7,15 +7,13 @@ import type {
   PluginButtonRegistration,
   PluginClientContext,
 } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
-import { View } from "react-native";
-import { prPillLabel, prStageBadge, type PullRequestStatus } from "../shared/queue-status.ts";
-import { releaseBadge, releaseRowBadge } from "../shared/release-copy.ts";
+import { prPillLabel, type PullRequestStatus } from "../shared/queue-status.ts";
+import { releaseRowBadge, releaseTooltip } from "../shared/release-copy.ts";
 import { isActive, pillLabel, prBeatsFinishedRelease, type Release } from "../shared/release-status.ts";
 import type { ReleaseView } from "../shared/rpc.ts";
 import { releaseState, subscribeReleases, useReleaseState } from "./data.ts";
 import { directorySnapshot, matchesRepository, subscribeDirectory } from "./directory.ts";
-import { toneColor } from "./kit.tsx";
+import { ButtonIcon } from "./kit.tsx";
 import { hopToAgent, RELEASES_SCREEN } from "./navigate.ts";
 import { QueuePopover } from "./queue-popover.tsx";
 import { ReleasePopover } from "./release-popover.tsx";
@@ -39,10 +37,10 @@ function targetOfWorkspace(
   view: ReleaseView | null,
   workspaceId: string,
   now: Date = new Date(),
-): { mode: "release"; release: Release; label: string } | { mode: "queue"; pr: PullRequestStatus; label: string } | null {
+): { mode: "release"; release: Release; label: string; title: string } | { mode: "queue"; pr: PullRequestStatus; label: string; title: string } | null {
   const release = releaseForWorkspace(view, workspaceId, now);
   if (release && isActive(release)) {
-    return { mode: "release", release, label: pillLabel(release, now) };
+    return { mode: "release", release, label: pillLabel(release, now, false), title: releaseTooltip(release, now) };
   }
   const hasRecentRelease = !!(release && releaseRowBadge(release, now));
   const pr = prOfWorkspace(view, workspaceId);
@@ -51,52 +49,25 @@ function targetOfWorkspace(
     (pr.stage !== "open" || pr.ciState === "running" || pr.ciState === "failure") &&
     (!hasRecentRelease || !release || prBeatsFinishedRelease(pr, release))
   ) {
-    return { mode: "queue", pr, label: prPillLabel(pr) };
+    return { mode: "queue", pr, label: prPillLabel(pr), title: `Fila / CI: ${prPillLabel(pr)}` };
   }
   if (hasRecentRelease && release) {
-    return { mode: "release", release, label: pillLabel(release, now) };
+    return { mode: "release", release, label: pillLabel(release, now, false), title: releaseTooltip(release, now) };
   }
   return null;
 }
 
 function HeaderIcon(props: PluginButtonIconProps) {
-  const { size, color, theme, workspaceId } = props;
   const { view } = useReleaseState();
-  const target = targetOfWorkspace(view, workspaceId);
-  const iconName =
-    target?.mode === "queue" ? (target.pr.stage === "open" ? "GitPullRequest" : "GitMerge") : "Rocket";
-  const tone =
-    target?.mode === "release"
-      ? releaseBadge(target.release).tone
-      : target?.mode === "queue"
-        ? prStageBadge(target.pr).tone
-        : "muted";
-  return (
-    <View style={{ width: size, height: size }}>
-      <Icon name={iconName} size={size} color={color} />
-      {target ? (
-        <View
-          style={{
-            position: "absolute",
-            right: -1,
-            bottom: -1,
-            width: 7,
-            height: 7,
-            borderRadius: 4,
-            borderWidth: 1,
-            borderColor: theme.colors.surface0,
-            backgroundColor: toneColor(theme, tone),
-          }}
-        />
-      ) : null}
-    </View>
-  );
+  const target = targetOfWorkspace(view, props.workspaceId);
+  return <ButtonIcon theme={props.theme} size={props.size} color={props.color} target={target} />;
 }
 
 interface Entry {
   readonly registration: PluginButtonRegistration;
   mode: ButtonMode;
   label: string;
+  title: string;
   visible: boolean;
 }
 
@@ -138,10 +109,6 @@ export function startWorkspaceHeaderButtons(client: PluginClientContext): () => 
     return { kind: "popover" as const, Content: mode === "release" ? ReleaseContent : QueueContent };
   }
 
-  function titleFor(mode: ButtonMode, label: string): string {
-    return mode === "release" ? `Release: ${label}` : `Fila / CI: ${label}`;
-  }
-
   function sync(clearBackoff = false): void {
     if (clearBackoff) retryAfter.clear();
     const { view } = releaseState();
@@ -160,10 +127,10 @@ export function startWorkspaceHeaderButtons(client: PluginClientContext): () => 
       workspaceIds.add(agent.workspaceId);
     }
 
-    const wanted = new Map<string, { mode: ButtonMode; label: string }>();
+    const wanted = new Map<string, { mode: ButtonMode; label: string; title: string }>();
     for (const workspaceId of workspaceIds) {
       const target = targetOfWorkspace(view, workspaceId, now);
-      if (target) wanted.set(workspaceId, { mode: target.mode, label: target.label });
+      if (target) wanted.set(workspaceId, { mode: target.mode, label: target.label, title: target.title });
     }
 
     for (const [workspaceId, entry] of buttons) {
@@ -182,20 +149,22 @@ export function startWorkspaceHeaderButtons(client: PluginClientContext): () => 
         if (entry.mode !== want.mode) {
           entry.registration.update({
             label: want.label,
-            title: titleFor(want.mode, want.label),
+            title: want.title,
             visible: true,
             behavior: behaviorFor(want.mode),
           });
           entry.mode = want.mode;
           entry.label = want.label;
+          entry.title = want.title;
           entry.visible = true;
-        } else if (entry.label !== want.label || !entry.visible) {
+        } else if (entry.label !== want.label || entry.title !== want.title || !entry.visible) {
           entry.registration.update({
             label: want.label,
-            title: titleFor(want.mode, want.label),
+            title: want.title,
             visible: true,
           });
           entry.label = want.label;
+          entry.title = want.title;
           entry.visible = true;
         }
         continue;
@@ -206,7 +175,7 @@ export function startWorkspaceHeaderButtons(client: PluginClientContext): () => 
           id: BUTTON_ID,
           workspaceId,
           button: {
-            title: titleFor(want.mode, want.label),
+            title: want.title,
             icon: HeaderIcon,
             label: want.label,
             visible: true,
@@ -217,6 +186,7 @@ export function startWorkspaceHeaderButtons(client: PluginClientContext): () => 
           registration,
           mode: want.mode,
           label: want.label,
+          title: want.title,
           visible: true,
         });
         retryAfter.delete(workspaceId);

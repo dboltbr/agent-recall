@@ -13,7 +13,6 @@ import {
   popoverSteps,
   pusherLine,
   releaseBadge,
-  releaseLineIcon,
   runnerRows,
   signalOutcome,
   signalText,
@@ -22,6 +21,7 @@ import {
   stepDurationMs,
   stepLabelOf,
   stepTone,
+  verdictMark,
   visibleSteps,
   watchTone,
   shortSha,
@@ -114,7 +114,7 @@ export function ReleaseLine({
       hitSlop={4}
       style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0, opacity: pressed ? 0.6 : 1 })}
     >
-      {isActive(release) ? <Spin color={color} size={14} /> : <Icon name={releaseLineIcon(release)} size={14} color={color} />}
+      {isActive(release) ? <Spin color={color} size={14} /> : <Icon name={verdictMark(release).icon} size={14} color={color} />}
       <Text style={{ color: theme.colors.foreground, fontWeight: "600", fontSize: 12.5 }}>{releaseLabel(release)}</Text>
       <Badge theme={theme} tone={badge.tone} label={badge.label} />
       <Sha theme={theme} sha={shortSha(release.headSha)} />

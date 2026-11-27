@@ -8,7 +8,8 @@ import {
   pusherLine,
   queueHint,
   releaseBadge,
-  releaseLineIcon,
+  releaseTooltip,
+  verdictMark,
   releaseRange,
   revertRows,
   runnerRows,
@@ -198,12 +199,12 @@ test("inconclusivo: etapa, banner e tabela dizem o que faltou, nunca o texto de 
   const missing = "implantação (pod x preso terminando no nó fdx-krl-vm) · Sentry (a janela do Sentry não fechou)";
   assert.equal(release.verdict, "inconclusive");
   assert.equal(stepDetail(release, stepOf(release, "watch")), `faltou ${missing}`);
-  assert.equal(pipeMeta(release, stepOf(release, "watch"), NOW), "inconclusivo");
-  assert.deepEqual(verdictBanner(release), { tone: "muted", text: `vigia inconclusivo · faltou ${missing}`, link: "signals" });
+  assert.equal(pipeMeta(release, stepOf(release, "watch"), NOW), "sem veredito");
+  assert.deepEqual(verdictBanner(release), { tone: "muted", text: `vigia sem veredito · faltou ${missing}`, link: "signals" });
   assert.deepEqual(verdictSignals(release), { text: `faltou ${missing}`, tone: "muted" });
   const unknown = { ...release, signals: [] };
   assert.equal(stepDetail(unknown, stepOf(unknown, "watch")), "sem veredito");
-  assert.deepEqual(verdictBanner(unknown), { tone: "muted", text: "vigia inconclusivo", link: "signals" });
+  assert.deepEqual(verdictBanner(unknown), { tone: "muted", text: "vigia sem veredito", link: "signals" });
 });
 
 test("verdictSignals: a célula de sinais da tabela de vereditos", () => {
@@ -245,13 +246,19 @@ test("watchSessions: quem fez o push e para onde o incidente foi, uma entrada po
   );
 });
 
-test("linha recolhida: ícone pelo veredito, falha e revert inconfundíveis", () => {
-  assert.equal(releaseLineIcon(active()), "LoaderCircle");
-  assert.equal(releaseLineIcon(done(180)), "CircleCheck");
-  assert.equal(releaseLineIcon(done(181, [...VERIFY_DONE, job("images-command / build-push-api", "failure", [5, 4])], null, "failure")), "CircleX");
-  assert.equal(releaseLineIcon(done(184, released("failure"), null, "failure")), "CircleDashed", "vigia sem veredito");
-  assert.equal(releaseLineIcon(done(182, released("cancelled"), null, "cancelled")), "CircleSlash");
-  assert.equal(releaseLineIcon(done(183, [job("trigger", "success", [3, 2.9])])), "CircleMinus");
+test("verdictMark: verde é check com círculo, sem veredito é check cinza sem círculo, falha e revert inconfundíveis", () => {
+  assert.deepEqual(verdictMark(active()), { icon: "LoaderCircle", tone: "run" });
+  assert.deepEqual(verdictMark(done(180)), { icon: "CircleCheck", tone: "ok" });
+  assert.deepEqual(verdictMark(done(181, [...VERIFY_DONE, job("images-command / build-push-api", "failure", [5, 4])], null, "failure")), { icon: "CircleX", tone: "bad" });
+  assert.deepEqual(verdictMark(done(184, released("failure"), null, "failure")), { icon: "Check", tone: "muted" }, "vigia sem veredito");
+  assert.deepEqual(verdictMark(done(182, released("cancelled"), null, "cancelled")), { icon: "CircleSlash", tone: "muted" });
+  assert.deepEqual(verdictMark(done(183, [job("trigger", "success", [3, 2.9])])), { icon: "CircleMinus", tone: "muted" });
+});
+
+test("releaseTooltip: em andamento repete o rótulo; terminada diz o veredito que o ícone mostra", () => {
+  assert.equal(releaseTooltip(active(), NOW), "Release: r172 · img 3/9");
+  assert.equal(releaseTooltip(done(184, released("failure"), null, "failure"), NOW), "Release r184 — vigia sem veredito");
+  assert.equal(releaseTooltip(done(180), NOW), "Release r180 — vigia: sem regressão");
 });
 
 test("releaseRange: contíguo vira faixa, poucos espalhados viram lista", () => {

@@ -4,8 +4,9 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { ExternalLink, Icon } from "@getpaseo/plugin/client/ui";
 import type { ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
-import type { Tone } from "../shared/release-copy.ts";
-import type { Step } from "../shared/release-status.ts";
+import { prStageBadge, type PullRequestStatus } from "../shared/queue-status.ts";
+import { releaseBadge, verdictMark, type Tone } from "../shared/release-copy.ts";
+import { isActive, type Release, type Step } from "../shared/release-status.ts";
 
 export const MONO = Platform.select({ ios: "Menlo", android: "monospace", default: "ui-monospace, SFMono-Regular, Menlo, monospace" });
 
@@ -87,7 +88,8 @@ export function Section({ theme, children, trailing }: { theme: PluginTheme; chi
 export function StepMark({ theme, state, tone }: { theme: PluginTheme; state: Step["state"]; tone?: Tone }) {
   const box = { width: 18, height: 18, alignItems: "center", justifyContent: "center" } as const;
   if (tone === "warn") return <View style={box}><Icon name="Undo2" size={15} color={theme.colors.statusWarning} /></View>;
-  if (tone === "muted") return <View style={box}><Icon name="CircleDashed" size={15} color={theme.colors.foregroundMuted} /></View>;
+  // No verdict: a bare grey check, never the green circled one.
+  if (tone === "muted") return <View style={box}><Icon name="Check" size={15} color={theme.colors.foregroundMuted} /></View>;
   if (state === "done") return <View style={box}><Icon name="CircleCheck" size={15} color={theme.colors.statusSuccess} /></View>;
   if (state === "failed") return <View style={box}><Icon name="CircleX" size={15} color={theme.colors.statusDanger} /></View>;
   if (state === "running") return <View style={box}><Icon name="LoaderCircle" size={15} color={theme.colors.accent} /></View>;
@@ -251,6 +253,42 @@ export function Card({
       ]}
     >
       {children}
+    </View>
+  );
+}
+
+export type ButtonTarget = { readonly mode: "release"; readonly release: Release } | { readonly mode: "queue"; readonly pr: PullRequestStatus };
+
+/**
+ * Icon of the composer pill and header button. A finished release is its verdict mark in the
+ * verdict's color (circled green check, bare grey check, …); a release in flight or a PR is the
+ * rocket or merge icon with a status dot.
+ */
+export function ButtonIcon({ theme, size, color, target }: { theme: PluginTheme; size: number; color: string; target: ButtonTarget | null }) {
+  if (target?.mode === "release" && !isActive(target.release)) {
+    const mark = verdictMark(target.release);
+    return <Icon name={mark.icon} size={size} color={mark.tone === "muted" ? color : toneColor(theme, mark.tone)} />;
+  }
+  const iconName = target?.mode === "queue" ? (target.pr.stage === "open" ? "GitPullRequest" : "GitMerge") : "Rocket";
+  const tone = target?.mode === "release" ? releaseBadge(target.release).tone : target?.mode === "queue" ? prStageBadge(target.pr).tone : "muted";
+  return (
+    <View style={{ width: size, height: size }}>
+      <Icon name={iconName} size={size} color={color} />
+      {target ? (
+        <View
+          style={{
+            position: "absolute",
+            right: -1,
+            bottom: -1,
+            width: 7,
+            height: 7,
+            borderRadius: 4,
+            borderWidth: 1,
+            borderColor: theme.colors.surface0,
+            backgroundColor: toneColor(theme, tone),
+          }}
+        />
+      ) : null}
     </View>
   );
 }
