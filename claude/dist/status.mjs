@@ -20050,27 +20050,37 @@ function queuedPrs(queue) {
   const rank = { checking: 0, queued: 1, waiting: 2, dequeued: 3, open: 4 };
   return queue.prs.filter((pr) => pr.stage !== "open").sort((a, b) => rank[a.stage] - rank[b.stage] || (a.position ?? 999) - (b.position ?? 999) || a.number - b.number);
 }
+var PR_SLUG_MAX = 24;
+var CONVENTIONAL_PREFIX = /^[a-z]+(?:\([^)]*\))?!?:\s*/i;
+function prName(pr) {
+  if (pr.branch && isMergifyBatchBranch(pr.branch)) return `#${pr.number}`;
+  const branch = pr.branch?.split("/").filter(Boolean).at(-1) ?? "";
+  const slug = (branch || (pr.title ?? "").replace(CONVENTIONAL_PREFIX, "")).trim();
+  if (!slug) return `#${pr.number}`;
+  return `#${pr.number} ${slug.length > PR_SLUG_MAX ? `${slug.slice(0, PR_SLUG_MAX - 1).trimEnd()}\u2026` : slug}`;
+}
 function prPillLabel(pr) {
+  const id = prName(pr);
   switch (pr.stage) {
     case "checking":
-      if (pr.ciState === "failure") return `PR #${pr.number} \xB7 queue falhou`;
-      if (pr.ciState === "success") return `PR #${pr.number} \xB7 queue ok`;
-      if (pr.total > 0) return `PR #${pr.number} \xB7 queue ${pr.done}/${pr.total}`;
-      return `PR #${pr.number} \xB7 ci-queue`;
+      if (pr.ciState === "failure") return `${id} \xB7 queue falhou`;
+      if (pr.ciState === "success") return `${id} \xB7 queue ok`;
+      if (pr.total > 0) return `${id} \xB7 queue ${pr.done}/${pr.total}`;
+      return `${id} \xB7 ci-queue`;
     case "queued":
-      return pr.position ? `PR #${pr.number} \xB7 fila #${pr.position}` : `PR #${pr.number} \xB7 na fila`;
+      return pr.position ? `${id} \xB7 fila #${pr.position}` : `${id} \xB7 na fila`;
     case "dequeued":
-      return `PR #${pr.number} \xB7 ejetado`;
+      return `${id} \xB7 ejetado`;
     case "waiting":
-      if (pr.ciState === "failure") return `PR #${pr.number} \xB7 ci-pr falhou`;
-      if (pr.ciState === "running") return `PR #${pr.number} \xB7 ci-pr`;
-      return `PR #${pr.number} \xB7 aguardando fila`;
+      if (pr.ciState === "failure") return `${id} \xB7 ci-pr falhou`;
+      if (pr.ciState === "running") return `${id} \xB7 ci-pr`;
+      return `${id} \xB7 aguardando fila`;
     case "open":
-      if (pr.ciState === "failure") return `PR #${pr.number} \xB7 ci falhou`;
-      if (pr.ciState === "running") return `PR #${pr.number} \xB7 ci rodando`;
-      if (pr.ciState === "queued") return `PR #${pr.number} \xB7 ci na fila`;
-      if (pr.ciState === "success") return `PR #${pr.number} \xB7 ci ok`;
-      return `PR #${pr.number}`;
+      if (pr.ciState === "failure") return `${id} \xB7 ci falhou`;
+      if (pr.ciState === "running") return `${id} \xB7 ci rodando`;
+      if (pr.ciState === "queued") return `${id} \xB7 ci na fila`;
+      if (pr.ciState === "success") return `${id} \xB7 ci ok`;
+      return id;
   }
 }
 function queueFooterLabel(queue) {
@@ -20080,10 +20090,10 @@ function queueFooterLabel(queue) {
   const extra = active.length > 1 ? ` +${active.length - 1}` : "";
   if (head.stage === "checking") {
     const prog = head.total > 0 ? ` ${head.done}/${head.total}` : "";
-    return `Fila \xB7 #${head.number}${prog}${extra}`;
+    return `Fila \xB7 ${prName(head)}${prog}${extra}`;
   }
-  if (head.stage === "dequeued") return `Fila \xB7 #${head.number} ejetado${extra}`;
-  return `Fila \xB7 #${head.number}${extra}`;
+  if (head.stage === "dequeued") return `Fila \xB7 ${prName(head)} ejetado${extra}`;
+  return `Fila \xB7 ${prName(head)}${extra}`;
 }
 
 // core/release-status.ts
@@ -20250,7 +20260,7 @@ var VERDICT_LABELS = {
   published: "publicado",
   reverted: "revertido",
   red: "vermelho",
-  inconclusive: "inconclusivo",
+  inconclusive: "sem veredito",
   failed: "falhou",
   cancelled: "cancelado",
   none: "sem publica\xE7\xE3o"
@@ -20634,7 +20644,7 @@ function activeReleases(snapshot) {
 function otherActive(snapshot, release) {
   return activeReleases(snapshot).filter((other) => other.runId !== release.runId);
 }
-var WATCH_VERDICT_LABELS = { green: "verde", red: "vermelho", inconclusive: "inconclusivo" };
+var WATCH_VERDICT_LABELS = { green: "verde", red: "vermelho", inconclusive: "sem veredito" };
 function watchPhaseLabel(release, now, short = false) {
   const progress = release.progress;
   if (!progress || !isActive(release)) return null;
@@ -20725,9 +20735,9 @@ function releaseTime(at) {
 }
 function releaseIdLabel(release) {
   const prs = release.prs ?? [];
-  if (prs.length === 1) return `PR #${prs[0].number}`;
-  if (prs.length > 1) return `PR #${prs[0].number} +${prs.length - 1}`;
-  return `r${release.number}`;
+  if (!prs.length) return `r${release.number}`;
+  const head = prName(prs[0]);
+  return prs.length > 1 ? `${head} +${prs.length - 1}` : head;
 }
 function releaseLabel(release) {
   return releaseIdLabel(release);
@@ -20743,7 +20753,7 @@ function compactStepLabel(step) {
   if (step.id === "images" && step.total !== null && step.total > 0) return `img ${step.done ?? 0}/${step.total}`;
   return STEP_LABELS[step.id];
 }
-function pillLabel(release, now = /* @__PURE__ */ new Date()) {
+function pillLabel(release, now = /* @__PURE__ */ new Date(), verdict = true) {
   const id = releaseIdLabel(release);
   if (isActive(release)) {
     if (release.status === "queued") return `${id} \xB7 fila`;
@@ -20752,10 +20762,10 @@ function pillLabel(release, now = /* @__PURE__ */ new Date()) {
     const step = release.current ? stepOf(release, release.current) : null;
     return step ? `${id} \xB7 ${compactStepLabel(step)}` : id;
   }
-  return release.verdict ? `${id} \xB7 ${VERDICT_LABELS[release.verdict]}` : id;
+  return verdict && release.verdict ? `${id} \xB7 ${VERDICT_LABELS[release.verdict]}` : id;
 }
-function footerLabel(release, now = /* @__PURE__ */ new Date(), others = 0) {
-  const base = pillLabel(release, now);
+function footerLabel(release, now = /* @__PURE__ */ new Date(), others = 0, verdict = true) {
+  const base = pillLabel(release, now, verdict);
   return others > 0 ? `${base} (+${others})` : base;
 }
 function releaseDurationMs(release, now) {
