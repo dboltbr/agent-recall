@@ -20050,6 +20050,9 @@ function queuedPrs(queue) {
   const rank = { checking: 0, queued: 1, waiting: 2, dequeued: 3, open: 4 };
   return queue.prs.filter((pr) => pr.stage !== "open").sort((a, b) => rank[a.stage] - rank[b.stage] || (a.position ?? 999) - (b.position ?? 999) || a.number - b.number);
 }
+function isPrCiActive(pr) {
+  return pr.ciState === "running" || pr.ciState === "queued";
+}
 var PR_SLUG_MAX = 24;
 var CONVENTIONAL_PREFIX = /^[a-z]+(?:\([^)]*\))?!?:\s*/i;
 function prName(pr) {
@@ -20083,17 +20086,26 @@ function prPillLabel(pr) {
       return id;
   }
 }
+function prFooterLabel(pr, extraCount = 0) {
+  const extra = extraCount > 0 ? ` +${extraCount}` : "";
+  if (pr.stage === "open") {
+    const prog = pr.total > 0 ? ` ${pr.done}/${pr.total}` : "";
+    return `CI \xB7 ${prName(pr)}${prog}${extra}`;
+  }
+  if (pr.stage === "checking") {
+    const prog = pr.total > 0 ? ` ${pr.done}/${pr.total}` : "";
+    return `Fila \xB7 ${prName(pr)}${prog}${extra}`;
+  }
+  if (pr.stage === "dequeued") return `Fila \xB7 ${prName(pr)} ejetado${extra}`;
+  if (pr.stage === "waiting" && isPrCiActive(pr) && pr.total > 0) {
+    return `Fila \xB7 ${prName(pr)} ${pr.done}/${pr.total}${extra}`;
+  }
+  return `Fila \xB7 ${prName(pr)}${extra}`;
+}
 function queueFooterLabel(queue) {
   const active = queuedPrs(queue);
   if (!active.length) return null;
-  const head = active[0];
-  const extra = active.length > 1 ? ` +${active.length - 1}` : "";
-  if (head.stage === "checking") {
-    const prog = head.total > 0 ? ` ${head.done}/${head.total}` : "";
-    return `Fila \xB7 ${prName(head)}${prog}${extra}`;
-  }
-  if (head.stage === "dequeued") return `Fila \xB7 ${prName(head)} ejetado${extra}`;
-  return `Fila \xB7 ${prName(head)}${extra}`;
+  return prFooterLabel(active[0], active.length - 1);
 }
 
 // core/release-status.ts
