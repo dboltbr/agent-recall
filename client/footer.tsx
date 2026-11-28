@@ -24,7 +24,7 @@ import {
   type TimelineEntry,
 } from "./footer-model.ts";
 import { PressText, SegBar, Tint, toneColor } from "./kit.tsx";
-import { hopToAgent, RELEASES_SCREEN } from "./navigate.ts";
+import { hopToAgent, RELEASES_SCREEN, type AgentTarget } from "./navigate.ts";
 import { QueueBody } from "./queue-popover.tsx";
 import { ReleaseBody } from "./release-popover.tsx";
 
@@ -191,14 +191,15 @@ function FooterTimelinePopover({ theme, close, openScreen }: PluginPopoverProps)
     close();
     openScreen({ screenId: RELEASES_SCREEN });
   };
-  const openAgent = (agentId: string) => {
+  const openAgent = (target: AgentTarget) => {
     close();
-    hopToAgent(openScreen, agentId);
+    hopToAgent(openScreen, target);
   };
 
   const timeline = useMemo(() => buildFooterTimeline(view?.snapshot, now), [view?.snapshot, now]);
   const index = resolveTimelineIndex(timeline, selectedKey);
   const current = index >= 0 ? timeline.entries[index]! : null;
+  const hasNav = timeline.entries.length > 1;
 
   return (
     <View style={{ padding: 12, width: 410, maxWidth: "100%" }}>
@@ -218,7 +219,7 @@ function FooterTimelinePopover({ theme, close, openScreen }: PluginPopoverProps)
         </View>
       ) : (
         <>
-          {timeline.entries.length > 1 ? (
+          {hasNav ? (
             <TimelineNav theme={theme} timeline={timeline} index={index} onSelectKey={setSelectedKey} />
           ) : null}
           {current.kind === "release" ? (
@@ -229,9 +230,16 @@ function FooterTimelinePopover({ theme, close, openScreen }: PluginPopoverProps)
               openReleases={openReleases}
               openAgent={openAgent}
               onSelect={(other) => setSelectedKey(releaseEntryKey(other))}
+              hideStatusBadge={hasNav && current.bucket === "live"}
             />
           ) : (
-            <QueueBody theme={theme} queue={view.snapshot.queue} pr={current.pr} openReleases={openReleases} />
+            <QueueBody
+              theme={theme}
+              queue={view.snapshot.queue}
+              pr={current.pr}
+              openReleases={openReleases}
+              hideStatusBadge={hasNav}
+            />
           )}
           {error ? <Text style={{ color: theme.colors.statusWarning, fontSize: 11.5, marginTop: 8 }}>{error}</Text> : null}
         </>

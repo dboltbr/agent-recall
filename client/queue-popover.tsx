@@ -1,6 +1,6 @@
 // Popover for a PR / Mergify merge queue item (composer pill and workspace header button).
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon, Loading } from "@getpaseo/plugin/client/ui";
+import { ExternalLink, Icon, Loading } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import {
   ciJobDurationMs,
@@ -10,10 +10,11 @@ import {
   type MergeQueueSnapshot,
   type PullRequestStatus,
 } from "../shared/queue-status.ts";
+import { branchMatchesTitle } from "../shared/release-copy.ts";
 import { formatDuration } from "../shared/release-status.ts";
 import type { ReleaseView } from "../shared/rpc.ts";
 import { retryReleases, useNow, useReleaseState } from "./data.ts";
-import { Badge, LinkText, PressText, Sha, toneColor } from "./kit.tsx";
+import { Badge, LinkText, MONO, PressText, Sha, toneColor } from "./kit.tsx";
 import { QueueLine, SectionLabel, Spin } from "./release-parts.tsx";
 
 const SLOW_RUNNING_JOB_MS = 15 * 60_000;
@@ -84,11 +85,14 @@ export function QueueBody({
   queue,
   pr,
   openReleases,
+  hideStatusBadge = false,
 }: {
   theme: PluginTheme;
   queue: MergeQueueSnapshot | undefined;
   pr: PullRequestStatus;
   openReleases: (() => void) | null;
+  /** Hides the header stage badge when the surrounding TimelineNav already shows it. */
+  hideStatusBadge?: boolean;
 }) {
   const active =
     pr.ciState === "running" ||
@@ -102,12 +106,39 @@ export function QueueBody({
   const runElapsed = ciRunDurationMs(pr, now);
   const runSlow = active && runElapsed !== null && runElapsed >= SLOW_RUN_MS;
   const runElapsedText = formatDuration(runElapsed);
+  const showBranch = !branchMatchesTitle(pr.branch, pr.title);
+  const titleRow = (
+    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6, minWidth: 0 }}>
+      <View style={{ marginTop: 2.5 }}>
+        <Icon name={pr.stage === "open" ? "GitPullRequest" : "GitMerge"} size={14} color={toneColor(theme, badge.tone)} />
+      </View>
+      <Text numberOfLines={2} style={{ color: theme.colors.foreground, fontWeight: "600", fontSize: 13.5, lineHeight: 19, flex: 1, minWidth: 0 }}>
+        <Text style={{ fontFamily: MONO, fontSize: 12.5, fontWeight: "600", color: pr.url ? theme.colors.accent : theme.colors.foreground }}>
+          {`#${pr.number}`}
+        </Text>
+        {" "}
+        {pr.title}
+      </Text>
+      {pr.url ? (
+        <View style={{ marginTop: 3 }}>
+          <Icon name="ArrowUpRight" size={13} color={theme.colors.accent} />
+        </View>
+      ) : null}
+    </View>
+  );
   return (
     <View>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Icon name={pr.stage === "open" ? "GitPullRequest" : "GitMerge"} size={14} color={toneColor(theme, badge.tone)} />
-        <Text style={{ color: theme.colors.foreground, fontWeight: "600", fontSize: 13.5 }}>{`PR #${pr.number}`}</Text>
-        <Badge theme={theme} tone={badge.tone} label={badge.label} />
+      {pr.url ? (
+        <ExternalLink href={pr.url} accessibilityLabel={`Abrir PR #${pr.number}: ${pr.title}`}>
+          {titleRow}
+        </ExternalLink>
+      ) : (
+        titleRow
+      )}
+
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 5, minWidth: 0 }}>
+        {!hideStatusBadge ? <Badge theme={theme} tone={badge.tone} label={badge.label} /> : null}
+        <Sha theme={theme} sha={pr.headSha.slice(0, 7)} />
         <View style={{ flex: 1 }} />
         {runElapsedText ? (
           <Text
@@ -121,20 +152,20 @@ export function QueueBody({
           </Text>
         ) : null}
         {pr.total > 0 ? (
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"] }}>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5, fontVariant: ["tabular-nums"] }}>
             {`${pr.done}/${pr.total}`}
           </Text>
         ) : null}
       </View>
 
-      <Text numberOfLines={2} style={{ color: theme.colors.foreground, fontSize: 12.5, marginTop: 6 }}>
-        {pr.title}
-      </Text>
-
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 7, marginTop: 5, minWidth: 0 }}>
-        <Sha theme={theme} sha={pr.branch} />
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>{pr.headSha.slice(0, 7)}</Text>
-      </View>
+      {showBranch ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 5, marginTop: 5, minWidth: 0 }}>
+          <Icon name="GitBranch" size={11.5} color={theme.colors.foregroundMuted} />
+          <Text numberOfLines={1} style={{ fontFamily: MONO, fontSize: 11, color: theme.colors.foregroundMuted, flexShrink: 1 }}>
+            {pr.branch}
+          </Text>
+        </View>
+      ) : null}
 
       {batch ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 8 }}>
@@ -170,12 +201,13 @@ export function QueueBody({
         </View>
       ) : null}
 
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 14, marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
-        <LinkText theme={theme} href={pr.url} icon="ExternalLink" label="ver PR" />
-        {pr.runUrl ? <LinkText theme={theme} href={pr.runUrl} icon="Play" label="ver CI" muted /> : null}
-        <View style={{ flex: 1 }} />
-        {openReleases ? <PressText theme={theme} label="abrir Releases" onPress={openReleases} muted /> : null}
-      </View>
+      {pr.runUrl || openReleases ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 14, marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+          {pr.runUrl ? <LinkText theme={theme} href={pr.runUrl} icon="Play" label="ver CI" /> : null}
+          <View style={{ flex: 1 }} />
+          {openReleases ? <PressText theme={theme} label="abrir Releases" onPress={openReleases} muted /> : null}
+        </View>
+      ) : null}
     </View>
   );
 }

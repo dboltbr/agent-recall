@@ -6,6 +6,8 @@ import { ExternalLink, Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Animated, Easing, Platform, Pressable, Text, View } from "react-native";
 import {
+  branchMatchesTitle,
+  commitUrl,
   deployChips,
   imageChips,
   liveSources,
@@ -33,6 +35,7 @@ import {
   formatShortDuration,
   isActive,
   otherActive,
+  RELEASE_REPOSITORY,
   releaseDurationMs,
   releaseLabel,
   releaseMeta,
@@ -67,22 +70,73 @@ export function Spin({ color, size = 15 }: { color: string; size?: number }) {
   );
 }
 
-export function ReleaseHeader({ theme, release, now, icon }: { theme: PluginTheme; release: Release; now: Date; icon?: boolean }) {
+export function ReleaseHeader({
+  theme,
+  release,
+  now,
+  icon,
+  hideBadge = false,
+}: {
+  theme: PluginTheme;
+  release: Release;
+  now: Date;
+  icon?: boolean;
+  hideBadge?: boolean;
+}) {
   const badge = releaseBadge(release);
   const headIcon = icon ? HEAD_ICONS[badge.tone] : undefined;
   const duration = releaseDurationMs(release, now);
+  const prs = release.prs ?? [];
+  const singlePr = prs.length === 1 ? prs[0]! : null;
+  const headline = singlePr ? (singlePr.title?.trim() || release.title) : prs.length > 1 ? `${prs.length} PRs neste release` : release.title;
+  const href = singlePr?.url ?? (prs.length === 0 ? commitUrl(RELEASE_REPOSITORY, release.headSha) : null);
+  const titleRow = (
+    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6, minWidth: 0 }}>
+      {headIcon ? (
+        <View style={{ marginTop: 2 }}>
+          <Icon name={headIcon} size={15} color={toneColor(theme, badge.tone)} />
+        </View>
+      ) : null}
+      <Text numberOfLines={2} style={{ color: theme.colors.foreground, fontWeight: "600", fontSize: 13.5, lineHeight: 19, flex: 1, minWidth: 0 }}>
+        {singlePr ? (
+          <>
+            <Text style={{ fontFamily: MONO, fontSize: 12.5, fontWeight: "600", color: href ? theme.colors.accent : theme.colors.foreground }}>
+              {`#${singlePr.number}`}
+            </Text>
+            {" "}
+          </>
+        ) : null}
+        {headline}
+      </Text>
+      {href ? (
+        <View style={{ marginTop: 3 }}>
+          <Icon name="ArrowUpRight" size={13} color={singlePr ? theme.colors.accent : theme.colors.foregroundMuted} />
+        </View>
+      ) : null}
+    </View>
+  );
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      {headIcon ? <Icon name={headIcon} size={15} color={toneColor(theme, badge.tone)} /> : null}
-      <Text style={{ color: theme.colors.foreground, fontWeight: "600", fontSize: 13.5 }}>{releaseLabel(release)}</Text>
-      <Badge theme={theme} tone={badge.tone} label={badge.label} icon={BADGE_ICONS[badge.tone]} />
-      <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11.5, flexShrink: 1 }}>
-        {releaseMeta(release)}
-      </Text>
-      <View style={{ flex: 1 }} />
-      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-        {formatShortDuration(duration)}
-      </Text>
+    <View style={{ gap: 5 }}>
+      {href ? (
+        <ExternalLink
+          href={href}
+          accessibilityLabel={singlePr ? `Abrir PR #${singlePr.number}: ${headline}` : `Abrir commit ${shortSha(release.headSha)}`}
+        >
+          {titleRow}
+        </ExternalLink>
+      ) : (
+        titleRow
+      )}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 }}>
+        {!hideBadge ? <Badge theme={theme} tone={badge.tone} label={badge.label} icon={BADGE_ICONS[badge.tone]} /> : null}
+        <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11.5, flexShrink: 1 }}>
+          {releaseMeta(release)}
+        </Text>
+        <View style={{ flex: 1 }} />
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5, fontVariant: ["tabular-nums"] }}>
+          {formatShortDuration(duration)}
+        </Text>
+      </View>
     </View>
   );
 }
@@ -223,11 +277,22 @@ export function ReleasePrList({ theme, prs }: { theme: PluginTheme; prs: readonl
   );
 }
 
-export function CommitLine({ theme, release, compact = false }: { theme: PluginTheme; release: Release; compact?: boolean }) {
+export function CommitLine({
+  theme,
+  release,
+  compact = false,
+  showTitle = false,
+}: {
+  theme: PluginTheme;
+  release: Release;
+  compact?: boolean;
+  /** Shows the commit title beside the SHA (for compact table rows without ReleaseHeader). */
+  showTitle?: boolean;
+}) {
   const prs = release.prs ?? [];
   if (prs.length > 1) {
     return (
-      <View style={{ gap: 5, marginTop: compact ? 7 : 5 }}>
+      <View style={{ gap: 5, marginTop: compact ? 7 : 6 }}>
         <ReleasePrList theme={theme} prs={prs} />
         {!compact ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 7, minWidth: 0 }}>
@@ -240,27 +305,23 @@ export function CommitLine({ theme, release, compact = false }: { theme: PluginT
       </View>
     );
   }
-  const headline = prs[0]?.title || release.title;
-  const branchText = prs.length === 1 ? prs[0]!.branch : null;
+  const singlePr = prs.length === 1 ? prs[0]! : null;
+  const headline = singlePr ? (singlePr.title?.trim() || release.title) : release.title;
+  const branchText = singlePr && !branchMatchesTitle(singlePr.branch, headline) ? singlePr.branch : null;
   if (compact) {
+    if (!branchText) return null;
     return (
-      <View style={{ gap: 3, marginTop: 6 }}>
-        <Text numberOfLines={2} style={{ color: theme.colors.foreground, fontSize: 12.5, lineHeight: 17 }}>
-          {headline}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 5, marginTop: 5, minWidth: 0 }}>
+        <Icon name="GitBranch" size={11.5} color={theme.colors.foregroundMuted} />
+        <Text numberOfLines={1} style={{ fontFamily: MONO, fontSize: 11, color: theme.colors.foregroundMuted, flexShrink: 1 }}>
+          {branchText}
         </Text>
-        {branchText ? (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 5, minWidth: 0 }}>
-            <Icon name="GitBranch" size={11.5} color={theme.colors.foregroundMuted} />
-            <Text numberOfLines={1} style={{ fontFamily: MONO, fontSize: 11, color: theme.colors.foregroundMuted, flexShrink: 1 }}>
-              {branchText}
-            </Text>
-          </View>
-        ) : null}
       </View>
     );
   }
+  const showCommitTitle = showTitle || (singlePr !== null && release.title.trim() !== headline.trim());
   return (
-    <View style={{ gap: 3, marginTop: 4 }}>
+    <View style={{ gap: 4, marginTop: 6 }}>
       {branchText ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 }}>
           <Icon name="GitBranch" size={12} color={theme.colors.foregroundMuted} />
@@ -271,9 +332,11 @@ export function CommitLine({ theme, release, compact = false }: { theme: PluginT
       ) : null}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 7, minWidth: 0 }}>
         <Sha theme={theme} sha={shortSha(release.headSha)} />
-        <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 12, flexShrink: 1 }}>
-          {release.title}
-        </Text>
+        {showCommitTitle ? (
+          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 12, flexShrink: 1 }}>
+            {release.title}
+          </Text>
+        ) : null}
       </View>
     </View>
   );
@@ -294,9 +357,10 @@ export function PusherLine({
 }) {
   const line = pusherLine(release, title, now);
   if (!line) return null;
-  // The quoted title reads in the foreground color, the rest muted (mock p1b).
+  // The quoted title (or the agent label before ` · ` when clickable) reads highlighted, the rest muted.
   const open = line.indexOf("“");
   const close = line.indexOf("”");
+  const sep = line.indexOf(" · ");
   const content = (
     <>
       <Icon name="Bot" size={12.5} color={onPress ? theme.colors.accent : theme.colors.foregroundMuted} />
@@ -307,6 +371,15 @@ export function PusherLine({
             <Text style={{ color: onPress ? theme.colors.accent : theme.colors.foreground }}>{line.slice(open, close + 1)}</Text>
             {line.slice(close + 1)}
           </>
+        ) : onPress ? (
+          sep >= 0 ? (
+            <>
+              <Text style={{ color: theme.colors.accent }}>{line.slice(0, sep)}</Text>
+              {line.slice(sep)}
+            </>
+          ) : (
+            <Text style={{ color: theme.colors.accent }}>{line}</Text>
+          )
         ) : (
           line
         )}
@@ -321,14 +394,14 @@ export function PusherLine({
         accessibilityLabel={`Abrir agente: ${line}`}
         onPress={onPress}
         hitSlop={4}
-        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4, minWidth: 0, opacity: pressed ? 0.6 : 1 })}
+        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 5, minWidth: 0, opacity: pressed ? 0.6 : 1 })}
       >
         {content}
       </Pressable>
     );
   }
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4, minWidth: 0 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 5, minWidth: 0 }}>
       {content}
     </View>
   );
@@ -467,10 +540,10 @@ export function WatchLinks({ theme, watch, style }: { theme: PluginTheme; watch:
     <View style={[{ gap: 2, marginTop: 3 }, style]}>
       {watch.links.map((link) => (
         <Pressable
-          key={link.agentId}
+          key={`${link.serverId ?? ""}:${link.agentId}`}
           accessibilityRole="link"
           accessibilityLabel={`Abrir ${link.label}`}
-          onPress={() => watch.open(link.agentId)}
+          onPress={() => watch.open(link.serverId ? { agentId: link.agentId, serverId: link.serverId } : { agentId: link.agentId })}
           hitSlop={4}
           style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 5, opacity: pressed ? 0.6 : 1, minWidth: 0 })}
         >
@@ -669,7 +742,7 @@ export function Pipe({
             key={step.id}
             accessibilityRole="link"
             accessibilityLabel={`Abrir ${link.label}`}
-            onPress={() => watch.open(link.agentId)}
+            onPress={() => watch.open(link.serverId ? { agentId: link.agentId, serverId: link.serverId } : { agentId: link.agentId })}
             style={({ pressed }) => ({ flex: 1, minWidth: 0, opacity: pressed ? 0.6 : 1 })}
           >
             {node}

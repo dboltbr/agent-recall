@@ -41,6 +41,25 @@ export const RELEASE_ACTIONS_URL = (repository: string) => `https://github.com/$
 export const commitUrl = (repository: string, sha: string) => `https://github.com/${repository}/commit/${sha}`;
 export const shortSha = (sha: string) => sha.slice(0, 9);
 
+const BRANCH_TYPE_PREFIX = /^(?:feat|fix|chore|perf|refactor|docs|test|ci|build|style|revert)[/: -]+/i;
+
+function normalizeBranchOrTitle(value: string): string {
+  return value
+    .trim()
+    .replace(BRANCH_TYPE_PREFIX, "")
+    .replace(/[/\-_.:]+/g, " ")
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
+/** True when a branch name only repeats the PR title (e.g. `feat/foo-bar` vs `feat/foo bar`). */
+export function branchMatchesTitle(branch: string, title: string): boolean {
+  const normalizedBranch = normalizeBranchOrTitle(branch);
+  const normalizedTitle = normalizeBranchOrTitle(title);
+  if (!normalizedBranch || !normalizedTitle) return false;
+  return normalizedBranch === normalizedTitle;
+}
+
 /** Header badge: `em andamento`, `verde`, `revertido`, … */
 export function releaseBadge(release: Release): { label: string; tone: Tone } {
   if (release.status === "queued") return { label: "na fila", tone: "muted" };

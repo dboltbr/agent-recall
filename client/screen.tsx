@@ -39,7 +39,7 @@ import {
 import type { ReleaseView } from "../shared/rpc.ts";
 import { refreshReleases, retryReleases, useNow, useReleaseState } from "./data.ts";
 import { Badge, LinkText, MONO, PressText, Sha, Tint, toneColor } from "./kit.tsx";
-import { takeHop, watchLinks, type OpenAgent } from "./navigate.ts";
+import { agentTarget, takeHop, watchLinks, type OpenAgent } from "./navigate.ts";
 import { CommitLine, LiveWatch, Pipe, PusherLine, QueueLine, ReleaseHeader, RunnerQueue, SectionLabel, Signals, Spin } from "./release-parts.tsx";
 import { pusherTitle, VerdictBanner } from "./release-popover.tsx";
 
@@ -179,11 +179,18 @@ function RunPanel({
   const images = release.steps.find((step) => step.id === "images")!;
   const lanes = imageLanes(release, now);
   const queue = active ? queueSummary(snapshot) : null;
+  const pusherTarget = release.pusher ? agentTarget(view, release.pusher) : null;
   return (
     <Panel theme={theme}>
       <ReleaseHeader theme={theme} release={release} now={now} icon={!active} />
       <CommitLine theme={theme} release={release} />
-      <PusherLine theme={theme} release={release} title={pusherTitle(view, release)} now={now} />
+      <PusherLine
+        theme={theme}
+        release={release}
+        title={pusherTitle(view, release)}
+        now={now}
+        onPress={pusherTarget ? () => openAgent(pusherTarget) : null}
+      />
       <View style={{ marginTop: 18, marginBottom: 6 }}>
         <Pipe theme={theme} release={release} now={now} compact={compact} watch={{ links: watchLinks(view, release), open: openAgent }} />
       </View>
@@ -305,7 +312,7 @@ function VerdictsPanel({ theme, view, compact, now }: { theme: PluginTheme; view
                 <View style={{ flex: 1 }} />
                 <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{formatShortDuration(releaseDurationMs(release, now))}</Text>
               </View>
-              <CommitLine theme={theme} release={release} />
+              <CommitLine theme={theme} release={release} showTitle />
               <Text numberOfLines={2} style={{ color: toneColor(theme, signals.tone), fontSize: 12 }}>
                 {[agentLabel(view, release), signals.text].filter(Boolean).join(" · ")}
               </Text>
@@ -418,18 +425,18 @@ export function ReleasesScreen({ theme, layout, params, navigation }: PluginScre
   const toast = useToast();
   // Hosts without `navigation` (older clients) get the agent id on the clipboard instead.
   const openAgent: OpenAgent = navigation
-    ? (agentId) => navigation.openAgent({ agentId })
-    : (agentId) => {
-        void copyText(agentId).then(
-          () => toast.show(`Este app não abre agentes por plugin; id ${agentId} copiado.`),
-          () => toast.error(`Não consegui copiar o id ${agentId}.`),
+    ? (target) => navigation.openAgent(target.serverId ? { agentId: target.agentId, serverId: target.serverId } : { agentId: target.agentId })
+    : (target) => {
+        void copyText(target.agentId).then(
+          () => toast.show(`Este app não abre agentes por plugin; id ${target.agentId} copiado.`),
+          () => toast.error(`Não consegui copiar o id ${target.agentId}.`),
         );
       };
   // A hop is consumed once per nonce (`takeHop`), so a re-run or a history entry opens nothing.
   useEffect(() => {
-    const agentId = takeHop(params);
-    if (agentId) openAgent(agentId);
-  }, [params["open"], params["nonce"]]);
+    const target = takeHop(params);
+    if (target) openAgent(target);
+  }, [params["open"], params["host"], params["nonce"]]);
   const now = useNow();
   const compact = layout.compact;
   const snapshot = view?.snapshot ?? null;

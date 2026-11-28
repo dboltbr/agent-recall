@@ -11,26 +11,36 @@ export const RELEASES_SCREEN = "releases";
 /** A hop older than this is a reload or a history entry, not a click. */
 const HOP_TTL_MS = 30_000;
 
-export type OpenAgent = (agentId: string) => void;
+export interface AgentTarget {
+  readonly agentId: string;
+  readonly serverId?: string;
+}
+
+export type OpenAgent = (target: AgentTarget) => void;
 type OpenScreen = (input: PluginOpenScreenInput) => void;
 
 export interface WatchLink {
   readonly agentId: string;
+  readonly serverId?: string;
   readonly label: string;
 }
 
 /**
- * Vigia links this daemon can open: the pusher and the incident's handoffs that are Paseo agents
- * of this host, or OpenCode sessions a Paseo agent of this host runs, and exist (`view.agents` only
- * lists agents with a record). `known` adds agents that exist for sure, such as the agent a
- * timeline card lives in.
+ * Vigia links the app can open: local Paseo agents that exist, Paseo agents on other hosts
+ * (`serverId: session.host`), and OpenCode sessions run by a local Paseo agent. `known` adds
+ * local agents that exist for sure, such as the agent a timeline card lives in.
  */
 export function watchLinks(view: ReleaseView | null, release: Release, known: readonly string[] = []): WatchLink[] {
   const links: WatchLink[] = [];
   for (const entry of watchSessions(release)) {
-    const agentId = localAgent(view, entry.session, known);
-    if (!agentId || links.some((link) => link.agentId === agentId)) continue;
-    links.push({ agentId, label: watchSessionLabel(entry, agentTitle(view, agentId)) });
+    const target = agentTarget(view, entry.session, known);
+    if (!target || links.some((link) => link.agentId === target.agentId && link.serverId === target.serverId)) continue;
+    const title = target.serverId ? null : agentTitle(view, target.agentId);
+    links.push({
+      agentId: target.agentId,
+      ...(target.serverId ? { serverId: target.serverId } : {}),
+      label: watchSessionLabel(entry, title),
+    });
   }
   return links;
 }
@@ -40,11 +50,36 @@ export function incidentLinks(view: ReleaseView | null, release: Release, known:
   const links: WatchLink[] = [];
   for (const entry of watchSessions(release)) {
     if (!entry.kinds.some((kind) => kind !== "push")) continue;
-    const agentId = localAgent(view, entry.session, known);
-    if (!agentId || links.some((link) => link.agentId === agentId)) continue;
-    links.push({ agentId, label: watchSessionLabel(entry, agentTitle(view, agentId)) });
+    const target = agentTarget(view, entry.session, known);
+    if (!target || links.some((link) => link.agentId === target.agentId && link.serverId === target.serverId)) continue;
+    const title = target.serverId ? null : agentTitle(view, target.agentId);
+    links.push({
+      agentId: target.agentId,
+      ...(target.serverId ? { serverId: target.serverId } : {}),
+      label: watchSessionLabel(entry, title),
+    });
   }
   return links;
+}
+
+/**
+ * Navigation target for a session, or null when the app cannot open it:
+ * - local Paseo agent that exists on this daemon (or is in `known`),
+ * - remote Paseo agent on another host (passes `serverId` so the Paseo client routes to it),
+ * - local Paseo agent running the OpenCode session.
+ */
+export function agentTarget(view: ReleaseView | null, session: Session, known: readonly string[] = []): AgentTarget | null {
+  if (session.harness === "opencode") {
+    const id = view?.agents.find((agent) => agent.openCodeSession === session.id)?.id ?? null;
+    return id ? { agentId: id } : null;
+  }
+  if (session.harness !== "paseo") return null;
+  if (known.includes(session.id)) return { agentId: session.id };
+  if (!view?.host) return null;
+  if (session.host === view.host) {
+    return view.agents.some((agent) => agent.id === session.id) ? { agentId: session.id } : null;
+  }
+  return session.host ? { agentId: session.id, serverId: session.host } : null;
 }
 
 /**
@@ -74,21 +109,28 @@ export function sessionsOfAgent(view: ReleaseView, agentId: string): Session[] {
   return refs;
 }
 
-/** Opens `agentId` through the Releases screen (for surfaces without `navigation`). */
-export function hopToAgent(openScreen: OpenScreen, agentId: string): void {
-  openScreen({ screenId: RELEASES_SCREEN, params: { open: agentId, nonce: String(Date.now()) } });
+let lastNonce = 0;
+
+/** Opens `target` through the Releases screen (for surfaces without `navigation`). */
+export function hopToAgent(openScreen: OpenScreen, target: AgentTarget): void {
+  lastNonce = Math.max(Date.now(), lastNonce + 1);
+  const params: Record<string, string> = { open: target.agentId, nonce: String(lastNonce) };
+  if (target.serverId) params["host"] = target.serverId;
+  openScreen({ screenId: RELEASES_SCREEN, params });
 }
 
 const consumed = new Set<string>();
 
-/** The agent a fresh hop asks the screen to open, once per nonce; null otherwise. */
-export function takeHop(params: Readonly<Record<string, string>>, now = Date.now()): string | null {
+/** The agent target a fresh hop asks the screen to open, once per nonce; null otherwise. */
+export function takeHop(params: Readonly<Record<string, string>>, now = Date.now()): AgentTarget | null {
   const agentId = params["open"];
   const nonce = params["nonce"];
   if (!agentId || !nonce || consumed.has(nonce)) return null;
   consumed.add(nonce);
   const at = Number(nonce);
-  return Number.isFinite(at) && now - at <= HOP_TTL_MS ? agentId : null;
+  if (!Number.isFinite(at) || now - at > HOP_TTL_MS) return null;
+  const serverId = params["host"]?.trim() || undefined;
+  return serverId ? { agentId, serverId } : { agentId };
 }
 
 let clientOpenScreen: OpenScreen | null = null;
@@ -103,5 +145,5 @@ export function setClientOpenScreen(openScreen: OpenScreen): () => void {
 
 export function clientHop(): OpenAgent | null {
   const openScreen = clientOpenScreen;
-  return openScreen ? (agentId) => hopToAgent(openScreen, agentId) : null;
+  return openScreen ? (target) => hopToAgent(openScreen, target) : null;
 }

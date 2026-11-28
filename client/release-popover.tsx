@@ -11,7 +11,7 @@ import { isActive, queueSummary, releaseLabel, waitingFor, type Release } from "
 import type { ReleaseView } from "../shared/rpc.ts";
 import { agentTitle, retryReleases, useNow, useReleaseState } from "./data.ts";
 import { Banner, LinkText, PressText } from "./kit.tsx";
-import { incidentLinks, localAgent, type OpenAgent } from "./navigate.ts";
+import { agentTarget, incidentLinks, localAgent, type OpenAgent } from "./navigate.ts";
 import { CommitLine, OtherReleases, PusherLine, QueueLine, ReleaseHeader, SectionLabel, Signals, StepList } from "./release-parts.tsx";
 
 /** Title of the pusher when it is an agent of this daemon. */
@@ -43,6 +43,7 @@ export function ReleaseBody({
   openReleases,
   openAgent,
   onSelect = null,
+  hideStatusBadge = false,
 }: {
   theme: PluginTheme;
   view: ReleaseView;
@@ -51,24 +52,26 @@ export function ReleaseBody({
   openAgent: OpenAgent | null;
   /** Puts another release in flight in focus; null hides the "também em andamento" list. */
   onSelect?: ((release: Release) => void) | null;
+  /** Hides the header status pill when the surrounding TimelineNav already displays the same status. */
+  hideStatusBadge?: boolean;
 }) {
   const now = useNow();
   const snapshot = view.snapshot!;
   const active = isActive(release);
   const held = waitingFor(snapshot, release);
-  const pusherAgentId = release.pusher ? localAgent(view, release.pusher) : null;
+  const pusherTarget = release.pusher ? agentTarget(view, release.pusher) : null;
   const watch = openAgent ? { links: incidentLinks(view, release), open: openAgent } : null;
   const runnerProblem = active ? runnerAlert(snapshot) : null;
   return (
     <View>
-      <ReleaseHeader theme={theme} release={release} now={now} />
+      <ReleaseHeader theme={theme} release={release} now={now} hideBadge={hideStatusBadge} />
       <CommitLine theme={theme} release={release} compact />
       <PusherLine
         theme={theme}
         release={release}
         title={pusherTitle(view, release)}
         now={now}
-        onPress={openAgent && pusherAgentId ? () => openAgent(pusherAgentId) : null}
+        onPress={openAgent && pusherTarget ? () => openAgent(pusherTarget) : null}
       />
       {held ? <QueueLine theme={theme} text={held} /> : null}
       <SectionLabel theme={theme}>Etapas</SectionLabel>
@@ -85,10 +88,7 @@ export function ReleaseBody({
       {release.verdict === "reverted" || release.verdict === "red" ? <Signals theme={theme} release={release} /> : null}
       {onSelect ? <OtherReleases theme={theme} snapshot={snapshot} release={release} onSelect={onSelect} /> : null}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 14, marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
-        {release.prs?.length === 1 && release.prs[0]?.url ? (
-          <LinkText theme={theme} href={release.prs[0].url} icon="GitPullRequest" label={`ver PR #${release.prs[0].number}`} />
-        ) : null}
-        <LinkText theme={theme} href={release.url} icon="ExternalLink" label="ver run" muted={release.prs?.length === 1 && !!release.prs[0]?.url} />
+        <LinkText theme={theme} href={release.url} icon="ExternalLink" label="ver run" />
         <View style={{ flex: 1 }} />
         {openReleases ? <PressText theme={theme} label="abrir Releases" onPress={openReleases} muted /> : null}
       </View>

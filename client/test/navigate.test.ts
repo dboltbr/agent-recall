@@ -5,7 +5,7 @@ import type { ReleaseView } from "../../shared/rpc.ts";
 import { NOW } from "../../core/test/fakes.ts";
 import { released, minutesAgo, run } from "../../core/test/releases.ts";
 import type { Note } from "../../shared/types.ts";
-import { hopToAgent, localAgent, RELEASES_SCREEN, sessionsOfAgent, takeHop, watchLinks } from "../navigate.ts";
+import { agentTarget, hopToAgent, localAgent, RELEASES_SCREEN, sessionsOfAgent, takeHop, watchLinks } from "../navigate.ts";
 
 const HOST = "srv_X";
 
@@ -37,25 +37,31 @@ function viewOf(agents: string[], openCode: Record<string, string> = {}): Releas
   };
 }
 
-test("watchLinks: só agentes Paseo deste host que existem; o agente do cartão conta como existente", () => {
+test("watchLinks: agentes locais existentes + agentes Paseo de outro host com serverId; o agente do cartão conta como existente", () => {
   const release = redRelease();
   assert.deepEqual(watchLinks(viewOf(["agent-pusher", "agent-notified"]), release), [
     { agentId: "agent-pusher", label: "push · “Aviso”" },
     { agentId: "agent-notified", label: "avisada · agente agent-no" },
+    { agentId: "agent-elsewhere", serverId: "srv_other", label: "dona · agente agent-el" },
   ]);
   assert.deepEqual(
     watchLinks(null, release, ["agent-pusher"]).map((link) => link.agentId),
     ["agent-pusher"],
     "sem view: só o agente conhecido",
   );
+  assert.equal(agentTarget(viewOf(["agent-pusher"]), { harness: "paseo", host: HOST, id: "agent-gone" }), null);
+  assert.deepEqual(agentTarget(viewOf(["agent-pusher"]), { harness: "paseo", host: "srv_other", id: "agent-elsewhere" }), {
+    agentId: "agent-elsewhere",
+    serverId: "srv_other",
+  });
 });
 
 test("watchLinks: sessão OpenCode que um agente Paseo deste daemon roda vira link para o agente", () => {
   const release = redRelease();
   const view = viewOf(["agent-pusher", "agent-oc"], { "agent-oc": "ses_fix" });
   assert.deepEqual(
-    watchLinks(view, release).map((link) => link.agentId),
-    ["agent-pusher", "agent-oc"],
+    watchLinks(view, release).map((link) => ({ agentId: link.agentId, ...(link.serverId ? { serverId: link.serverId } : {}) })),
+    [{ agentId: "agent-pusher" }, { agentId: "agent-oc" }, { agentId: "agent-elsewhere", serverId: "srv_other" }],
   );
   assert.equal(localAgent(view, { harness: "opencode", host: "archdev", id: "ses_fix" }), "agent-oc");
   assert.equal(localAgent(viewOf(["agent-oc"]), { harness: "opencode", host: "archdev", id: "ses_fix" }), null, "sem agente que rode a sessão, sem link");
@@ -78,15 +84,25 @@ test("sessionsOfAgent: o agente vale pelo ref paseo e pela sessão OpenCode que 
   assert.equal(watchLinks(view, release)[0]?.agentId, "agent-oc");
 });
 
-test("salto pela tela: abre uma vez por nonce e ignora salto velho", () => {
+test("salto pela tela: abre uma vez por nonce, preserva serverId de outro host e ignora salto velho", () => {
   const opened: unknown[] = [];
-  hopToAgent((input) => opened.push(input), "agent-1");
+  hopToAgent((input) => opened.push(input), { agentId: "agent-1" });
   const input = opened[0] as { screenId: string; params: Record<string, string> };
   assert.equal(input.screenId, RELEASES_SCREEN);
   assert.equal(input.params["open"], "agent-1");
+  assert.equal(input.params["host"], undefined);
   const now = Number(input.params["nonce"]);
-  assert.equal(takeHop(input.params, now + 1000), "agent-1");
+  assert.deepEqual(takeHop(input.params, now + 1000), { agentId: "agent-1" });
   assert.equal(takeHop(input.params, now + 1000), null, "mesmo nonce não abre de novo");
   assert.equal(takeHop({ open: "agent-2", nonce: String(now - 60_000) }, now), null, "salto de 1 min atrás é recarga");
   assert.equal(takeHop({}, now), null);
+
+  hopToAgent((input2) => opened.push(input2), { agentId: "agent-remote", serverId: "srv_other" });
+  const remote = opened[1] as { screenId: string; params: Record<string, string> };
+  assert.equal(remote.params["open"], "agent-remote");
+  assert.equal(remote.params["host"], "srv_other");
+  assert.deepEqual(takeHop(remote.params, Number(remote.params["nonce"]) + 500), {
+    agentId: "agent-remote",
+    serverId: "srv_other",
+  });
 });

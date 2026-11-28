@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  branchMatchesTitle,
   freshness,
   imageChips,
   imageLanes,
@@ -277,4 +278,12 @@ test("supersededGroup: conta e diz o que foi descartado", () => {
   });
   assert.equal(supersededGroup([noop(250), noop(251)]).title, "2 lançamentos sem publicação");
   assert.equal(supersededGroup([cancelled(250), noop(251)]).title, "2 lançamentos cancelados ou sem publicação");
+});
+
+test("branchMatchesTitle: oculta branch redundante quando o título do PR apenas repete o slug", () => {
+  assert.equal(branchMatchesTitle("feat/canonical-slug-urls-admin-cutover", "feat/canonical slug urls admin cutover"), true);
+  assert.equal(branchMatchesTitle("feat/canonical-slug-urls-admin-cutover", "canonical-slug-urls-admin-cutover"), true);
+  assert.equal(branchMatchesTitle("fix/admin_unit_detail", "fix: admin unit detail"), true);
+  assert.equal(branchMatchesTitle("perf/ci-scope-and-elastic-runners", "perf(ci): gate PR/queue scopes"), false);
+  assert.equal(branchMatchesTitle("", "qualquer título"), false);
 });

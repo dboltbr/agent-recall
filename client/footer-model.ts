@@ -136,7 +136,7 @@ export function timelineEntryTone(entry: TimelineEntry): Tone {
 /** Short center label describing the slide currently in view. */
 export function timelineCenterLabel(entry: TimelineEntry, latestFinishedKey: string | null): string {
   if (entry.kind === "release") {
-    if (entry.bucket === "live") return "em andamento";
+    if (entry.bucket === "live") return entry.release.status === "queued" ? "na fila" : "em andamento";
     return entry.key === latestFinishedKey ? "último release" : `release #${entry.release.number}`;
   }
   switch (entry.pr.stage) {
