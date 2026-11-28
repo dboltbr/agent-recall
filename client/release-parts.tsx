@@ -2,8 +2,8 @@
 // lines, the vertical step list, the horizontal pipe, image chips, the runner queue and the
 // watch signals. Copy comes from `shared/release-copy.ts`; nothing here reads the network.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Icon } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, type ReactNode } from "react";
+import { ExternalLink, Icon } from "@getpaseo/plugin/client/ui";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Animated, Easing, Platform, Pressable, Text, View } from "react-native";
 import {
   deployChips,
@@ -38,6 +38,7 @@ import {
   releaseMeta,
   watchPhaseLabel,
   type Release,
+  type ReleasePr,
   type ReleaseSnapshot,
   type Signal,
   type Step,
@@ -162,15 +163,85 @@ export function SupersededLine({
   );
 }
 
+const MULTI_PR_COLLAPSE_AFTER = 4;
+const MULTI_PR_PREVIEW_COUNT = 3;
+
+function ReleasePrRow({ theme, pr }: { theme: PluginTheme; pr: ReleasePr }) {
+  const label = pr.title?.trim() || pr.branch;
+  const row = (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 2, minWidth: 0 }}>
+      <Icon name="GitPullRequest" size={11.5} color={pr.url ? theme.colors.accent : theme.colors.foregroundMuted} />
+      <Text style={{ fontFamily: MONO, fontSize: 11.5, fontWeight: "600", color: pr.url ? theme.colors.accent : theme.colors.foreground }}>
+        {`#${pr.number}`}
+      </Text>
+      <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 12, flex: 1, minWidth: 0 }}>
+        {label}
+      </Text>
+      {pr.url ? <Icon name="ArrowUpRight" size={11} color={theme.colors.foregroundMuted} /> : null}
+    </View>
+  );
+  if (!pr.url) return row;
+  return (
+    <ExternalLink href={pr.url} accessibilityLabel={`Abrir PR #${pr.number}: ${label}`}>
+      {row}
+    </ExternalLink>
+  );
+}
+
+/** Lists every PR bundled into a multi-PR release so `+N` is directly inspectable and clickable. */
+export function ReleasePrList({ theme, prs }: { theme: PluginTheme; prs: readonly ReleasePr[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const collapsible = prs.length > MULTI_PR_COLLAPSE_AFTER;
+  const visible = collapsible && !expanded ? prs.slice(0, MULTI_PR_PREVIEW_COUNT) : prs;
+  const hiddenCount = prs.length - visible.length;
+  return (
+    <View
+      style={{
+        gap: 2,
+        paddingHorizontal: 8,
+        paddingVertical: 6,
+        borderRadius: 7,
+        backgroundColor: theme.colors.surface2,
+      }}
+    >
+      {visible.map((pr) => (
+        <ReleasePrRow key={pr.number} theme={theme} pr={pr} />
+      ))}
+      {collapsible ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setExpanded((value) => !value)}
+          hitSlop={4}
+          style={({ pressed }) => ({ paddingTop: 2, opacity: pressed ? 0.6 : 1 })}
+        >
+          <Text style={{ color: theme.colors.accent, fontSize: 11.5 }}>
+            {expanded ? "mostrar menos" : `mostrar mais ${hiddenCount} ${hiddenCount === 1 ? "PR" : "PRs"}`}
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
 export function CommitLine({ theme, release, compact = false }: { theme: PluginTheme; release: Release; compact?: boolean }) {
   const prs = release.prs ?? [];
+  if (prs.length > 1) {
+    return (
+      <View style={{ gap: 5, marginTop: compact ? 7 : 5 }}>
+        <ReleasePrList theme={theme} prs={prs} />
+        {!compact ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 7, minWidth: 0 }}>
+            <Sha theme={theme} sha={shortSha(release.headSha)} />
+            <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 12, flexShrink: 1 }}>
+              {release.title}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+    );
+  }
   const headline = prs[0]?.title || release.title;
-  const branchText =
-    prs.length === 1
-      ? prs[0]!.branch
-      : prs.length > 1
-        ? prs.map((pr) => `#${pr.number} ${pr.branch}`).join(" · ")
-        : null;
+  const branchText = prs.length === 1 ? prs[0]!.branch : null;
   if (compact) {
     return (
       <View style={{ gap: 3, marginTop: 6 }}>

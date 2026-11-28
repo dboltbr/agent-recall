@@ -141,6 +141,7 @@ export function QueueBody({
           <Icon name="Layers" size={12} color={theme.colors.foregroundMuted} />
           <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 12, flex: 1 }}>
             {batch.batchName ? `Batch ${batch.batchName} (#${batch.prNumber})` : `Batch #${batch.prNumber}`}
+            {batch.prNumbers.length > 1 ? ` · ${batch.prNumbers.map((num) => `#${num}`).join(", ")}` : ""}
           </Text>
           <LinkText theme={theme} href={batch.url} label="ver batch" muted />
         </View>

@@ -85,8 +85,10 @@ export function ReleaseBody({
       {release.verdict === "reverted" || release.verdict === "red" ? <Signals theme={theme} release={release} /> : null}
       {onSelect ? <OtherReleases theme={theme} snapshot={snapshot} release={release} onSelect={onSelect} /> : null}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 14, marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
-        {release.prs?.[0]?.url ? <LinkText theme={theme} href={release.prs[0].url} icon="GitPullRequest" label={`ver PR #${release.prs[0].number}`} /> : null}
-        <LinkText theme={theme} href={release.url} icon="ExternalLink" label="ver run" muted={!!release.prs?.[0]?.url} />
+        {release.prs?.length === 1 && release.prs[0]?.url ? (
+          <LinkText theme={theme} href={release.prs[0].url} icon="GitPullRequest" label={`ver PR #${release.prs[0].number}`} />
+        ) : null}
+        <LinkText theme={theme} href={release.url} icon="ExternalLink" label="ver run" muted={release.prs?.length === 1 && !!release.prs[0]?.url} />
         <View style={{ flex: 1 }} />
         {openReleases ? <PressText theme={theme} label="abrir Releases" onPress={openReleases} muted /> : null}
       </View>

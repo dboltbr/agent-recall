@@ -363,6 +363,33 @@ export function queuedPrs(queue: MergeQueueSnapshot | null | undefined): PullReq
     .sort((a, b) => rank[a.stage] - rank[b.stage] || (a.position ?? 999) - (b.position ?? 999) || a.number - b.number);
 }
 
+/** True when a PR's CI workflow is currently executing or waiting for a runner. */
+export function isPrCiActive(pr: Pick<PullRequestStatus, "ciState">): boolean {
+  return pr.ciState === "running" || pr.ciState === "queued";
+}
+
+function pipelineRank(pr: Pick<PullRequestStatus, "stage" | "ciState">): number {
+  if (pr.stage === "checking") return 0;
+  if (pr.stage === "queued") return 1;
+  if (pr.stage === "waiting" && isPrCiActive(pr)) return 2;
+  if (pr.stage === "open" && isPrCiActive(pr)) return 3;
+  if (pr.stage === "waiting") return 4;
+  return 5;
+}
+
+/** PRs in the merge queue or actively running CI, ordered from closest-to-main to furthest. */
+export function pipelinePrs(queue: MergeQueueSnapshot | null | undefined): PullRequestStatus[] {
+  if (!queue) return [];
+  return queue.prs
+    .filter((pr) => pr.stage !== "open" || isPrCiActive(pr))
+    .sort(
+      (a, b) =>
+        pipelineRank(a) - pipelineRank(b) ||
+        (a.position ?? 999) - (b.position ?? 999) ||
+        a.number - b.number,
+    );
+}
+
 /** True while any merge queue batch is checking, any PR is queued, or any PR CI run is active. */
 export function hasActiveQueueWork(queue: MergeQueueSnapshot | null | undefined): boolean {
   if (!queue) return false;
@@ -466,18 +493,29 @@ export function prStageBadge(pr: PullRequestStatus): { label: string; tone: "ok"
   }
 }
 
+/** Short footer label for one PR in the merge queue or running CI, e.g. `Fila · #228 slug 2/5 +1`. */
+export function prFooterLabel(pr: PullRequestStatus, extraCount = 0): string {
+  const extra = extraCount > 0 ? ` +${extraCount}` : "";
+  if (pr.stage === "open") {
+    const prog = pr.total > 0 ? ` ${pr.done}/${pr.total}` : "";
+    return `CI · ${prName(pr)}${prog}${extra}`;
+  }
+  if (pr.stage === "checking") {
+    const prog = pr.total > 0 ? ` ${pr.done}/${pr.total}` : "";
+    return `Fila · ${prName(pr)}${prog}${extra}`;
+  }
+  if (pr.stage === "dequeued") return `Fila · ${prName(pr)} ejetado${extra}`;
+  if (pr.stage === "waiting" && isPrCiActive(pr) && pr.total > 0) {
+    return `Fila · ${prName(pr)} ${pr.done}/${pr.total}${extra}`;
+  }
+  return `Fila · ${prName(pr)}${extra}`;
+}
+
 /** Short footer summary when there is no release in focus, e.g. `Fila · #228 verificando +1`. */
 export function queueFooterLabel(queue: MergeQueueSnapshot | null | undefined): string | null {
   const active = queuedPrs(queue);
   if (!active.length) return null;
-  const head = active[0]!;
-  const extra = active.length > 1 ? ` +${active.length - 1}` : "";
-  if (head.stage === "checking") {
-    const prog = head.total > 0 ? ` ${head.done}/${head.total}` : "";
-    return `Fila · ${prName(head)}${prog}${extra}`;
-  }
-  if (head.stage === "dequeued") return `Fila · ${prName(head)} ejetado${extra}`;
-  return `Fila · ${prName(head)}${extra}`;
+  return prFooterLabel(active[0]!, active.length - 1);
 }
 
 /** Elapsed time of a CI job: running ticks from `startedAt`, queued ticks wait from `createdAt`, finished is frozen. */

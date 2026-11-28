@@ -10,8 +10,10 @@ import {
   parseBatchPrNumbers,
   prForBranch,
   prForSession,
+  prFooterLabel,
   prPillLabel,
   prRowBadge,
+  pipelinePrs,
   queuedPrs,
   prName,
   queueFooterLabel,
@@ -206,4 +208,37 @@ test("prName: a branch sem prefixo diz o que a PR é; branch vazia cai no títul
   assert.equal(prName({ number: 240, branch: "mergify/merge-queue/d3f8842323", title: "merge queue: embarking #228 and #229" }), "#240", "hash do lote não é nome");
   assert.equal(prName({ number: 813, branch: "", title: "feat(web): short query params" }), "#813 short query params");
   assert.equal(prName({ number: 7, branch: "" }), "#7");
+});
+
+test("pipelinePrs e prFooterLabel: inclui PR aberto rodando CI na ordem checking → queued → waiting ativo → open CI → waiting → dequeued", () => {
+  const queue = buildMergeQueue({
+    pulls: [
+      pr({ number: 229, ref: "mergify/merge-queue/abc", draft: true, title: "merge queue: checking #228 on main (abc)" }),
+      pr({ number: 228, ref: "feat/in-batch", labels: [{ name: "queue" }, { name: "queued" }] }),
+      pr({ number: 227, ref: "feat/queued-next", labels: [{ name: "queue" }, { name: "queued" }] }),
+      pr({ number: 226, ref: "feat/waiting-running", labels: [{ name: "queue" }] }),
+      pr({ number: 225, ref: "feat/open-ci", draft: false }),
+      pr({ number: 224, ref: "feat/waiting-idle", labels: [{ name: "queue" }] }),
+      pr({ number: 223, ref: "feat/dequeued-old", labels: [{ name: "queue" }, { name: "dequeued" }] }),
+      pr({ number: 222, ref: "feat/open-idle", draft: false }),
+    ],
+    ciRuns: [
+      { id: 1, head_branch: "mergify/merge-queue/abc", head_sha: "sha229", status: "in_progress", conclusion: null, html_url: "https://gh/r/1", created_at: "2026-11-20T19:10:00Z" },
+      { id: 2, head_branch: "feat/waiting-running", head_sha: "sha226", status: "in_progress", conclusion: null, html_url: "https://gh/r/2", created_at: "2026-11-20T19:10:00Z" },
+      { id: 3, head_branch: "feat/open-ci", head_sha: "sha225", status: "in_progress", conclusion: null, html_url: "https://gh/r/3", created_at: "2026-11-20T19:10:00Z" },
+    ],
+    jobsByRunId: new Map([
+      [1, [{ name: "tests", status: "in_progress", conclusion: null }, { name: "lint", status: "completed", conclusion: "success" }]],
+      [2, [{ name: "ci-pr", status: "in_progress", conclusion: null }]],
+      [3, [{ name: "ci-pr", status: "in_progress", conclusion: null }, { name: "typecheck", status: "completed", conclusion: "success" }]],
+    ]),
+  });
+
+  const ordered = pipelinePrs(queue);
+  assert.deepEqual(
+    ordered.map((item) => item.number),
+    [228, 227, 226, 225, 224, 223],
+  );
+  assert.equal(prFooterLabel(ordered[0]!, 5), "Fila · #228 in-batch 1/2 +5");
+  assert.equal(prFooterLabel(ordered[3]!, 0), "CI · #225 open-ci 1/2");
 });
