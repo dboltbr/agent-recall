@@ -2,7 +2,8 @@
 // lines, the vertical step list, the horizontal pipe, image chips, the runner queue and the
 // watch signals. Copy comes from `shared/release-copy.ts`; nothing here reads the network.
 import type { PluginTheme } from "@getpaseo/plugin";
-import { ExternalLink, Icon } from "@getpaseo/plugin/client/ui";
+import { openExternalUrl } from "@getpaseo/plugin/client";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Animated, Easing, Platform, Pressable, Text, View } from "react-native";
 import {
@@ -91,7 +92,7 @@ export function ReleaseHeader({
   const headline = singlePr ? (singlePr.title?.trim() || release.title) : prs.length > 1 ? `${prs.length} PRs neste release` : release.title;
   const href = singlePr?.url ?? (prs.length === 0 ? commitUrl(RELEASE_REPOSITORY, release.headSha) : null);
   const titleRow = (
-    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6, minWidth: 0 }}>
+    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6, minWidth: 0, width: "100%" }}>
       {headIcon ? (
         <View style={{ marginTop: 2 }}>
           <Icon name={headIcon} size={15} color={toneColor(theme, badge.tone)} />
@@ -116,14 +117,17 @@ export function ReleaseHeader({
     </View>
   );
   return (
-    <View style={{ gap: 5 }}>
+    <View style={{ gap: 5, minWidth: 0 }}>
       {href ? (
-        <ExternalLink
-          href={href}
+        <Pressable
+          accessibilityRole="link"
           accessibilityLabel={singlePr ? `Abrir PR #${singlePr.number}: ${headline}` : `Abrir commit ${shortSha(release.headSha)}`}
+          onPress={() => void openExternalUrl(href)}
+          hitSlop={4}
+          style={({ pressed }) => ({ minWidth: 0, width: "100%", opacity: pressed ? 0.6 : 1 })}
         >
           {titleRow}
-        </ExternalLink>
+        </Pressable>
       ) : (
         titleRow
       )}
@@ -222,8 +226,8 @@ const MULTI_PR_PREVIEW_COUNT = 3;
 
 function ReleasePrRow({ theme, pr }: { theme: PluginTheme; pr: ReleasePr }) {
   const label = pr.title?.trim() || pr.branch;
-  const row = (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 2, minWidth: 0 }}>
+  const content = (
+    <>
       <Icon name="GitPullRequest" size={11.5} color={pr.url ? theme.colors.accent : theme.colors.foregroundMuted} />
       <Text style={{ fontFamily: MONO, fontSize: 11.5, fontWeight: "600", color: pr.url ? theme.colors.accent : theme.colors.foreground }}>
         {`#${pr.number}`}
@@ -232,13 +236,28 @@ function ReleasePrRow({ theme, pr }: { theme: PluginTheme; pr: ReleasePr }) {
         {label}
       </Text>
       {pr.url ? <Icon name="ArrowUpRight" size={11} color={theme.colors.foregroundMuted} /> : null}
-    </View>
+    </>
   );
-  if (!pr.url) return row;
+  const rowStyle = {
+    flexDirection: "row" as const,
+    alignItems: "center" as const,
+    gap: 6,
+    paddingVertical: 2,
+    minWidth: 0,
+    width: "100%" as const,
+    overflow: "hidden" as const,
+  };
+  if (!pr.url) return <View style={rowStyle}>{content}</View>;
   return (
-    <ExternalLink href={pr.url} accessibilityLabel={`Abrir PR #${pr.number}: ${label}`}>
-      {row}
-    </ExternalLink>
+    <Pressable
+      accessibilityRole="link"
+      accessibilityLabel={`Abrir PR #${pr.number}: ${label}`}
+      onPress={() => void openExternalUrl(pr.url!)}
+      hitSlop={4}
+      style={({ pressed }) => ({ ...rowStyle, opacity: pressed ? 0.6 : 1 })}
+    >
+      {content}
+    </Pressable>
   );
 }
 
@@ -256,6 +275,8 @@ export function ReleasePrList({ theme, prs }: { theme: PluginTheme; prs: readonl
         paddingVertical: 6,
         borderRadius: 7,
         backgroundColor: theme.colors.surface2,
+        minWidth: 0,
+        overflow: "hidden",
       }}
     >
       {visible.map((pr) => (

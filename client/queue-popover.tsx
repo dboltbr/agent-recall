@@ -1,7 +1,8 @@
 // Popover for a PR / Mergify merge queue item (composer pill and workspace header button).
 import type { PluginTheme } from "@getpaseo/plugin";
-import { ExternalLink, Icon, Loading } from "@getpaseo/plugin/client/ui";
-import { Text, View } from "react-native";
+import { openExternalUrl } from "@getpaseo/plugin/client";
+import { Icon, Loading } from "@getpaseo/plugin/client/ui";
+import { Pressable, Text, View } from "react-native";
 import {
   ciJobDurationMs,
   ciRunDurationMs,
@@ -108,7 +109,7 @@ export function QueueBody({
   const runElapsedText = formatDuration(runElapsed);
   const showBranch = !branchMatchesTitle(pr.branch, pr.title);
   const titleRow = (
-    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6, minWidth: 0 }}>
+    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6, minWidth: 0, width: "100%" }}>
       <View style={{ marginTop: 2.5 }}>
         <Icon name={pr.stage === "open" ? "GitPullRequest" : "GitMerge"} size={14} color={toneColor(theme, badge.tone)} />
       </View>
@@ -127,11 +128,17 @@ export function QueueBody({
     </View>
   );
   return (
-    <View>
+    <View style={{ minWidth: 0 }}>
       {pr.url ? (
-        <ExternalLink href={pr.url} accessibilityLabel={`Abrir PR #${pr.number}: ${pr.title}`}>
+        <Pressable
+          accessibilityRole="link"
+          accessibilityLabel={`Abrir PR #${pr.number}: ${pr.title}`}
+          onPress={() => void openExternalUrl(pr.url)}
+          hitSlop={4}
+          style={({ pressed }) => ({ minWidth: 0, width: "100%", opacity: pressed ? 0.6 : 1 })}
+        >
           {titleRow}
-        </ExternalLink>
+        </Pressable>
       ) : (
         titleRow
       )}
