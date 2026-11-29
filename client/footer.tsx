@@ -339,9 +339,11 @@ function FooterOverviewPopover({ theme, close, openScreen }: PluginPopoverProps)
           ) : (
             <QueueBody
               theme={theme}
+              view={view}
               queue={view.snapshot.queue}
               pr={target.pr}
               openReleases={openReleases}
+              openAgent={openAgent}
               hideStatusBadge
             />
           )}

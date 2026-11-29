@@ -101,6 +101,10 @@ export function startWorkspaceHeaderButtons(client: PluginClientContext): () => 
           close();
           client.openScreen({ screenId: RELEASES_SCREEN });
         }}
+        openAgent={(target) => {
+          close();
+          hopToAgent((input) => client.openScreen(input), target);
+        }}
       />
     );
   }

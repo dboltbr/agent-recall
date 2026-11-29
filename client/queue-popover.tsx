@@ -17,6 +17,7 @@ import { formatDuration } from "../shared/release-status.ts";
 import type { ReleaseView } from "../shared/rpc.ts";
 import { retryReleases, useNow, useReleaseState } from "./data.ts";
 import { Badge, LinkText, MONO, PressText, Sha, toneColor } from "./kit.tsx";
+import { prAgentInfo, type OpenAgent } from "./navigate.ts";
 import { QueueLine, SectionLabel, Spin } from "./release-parts.tsx";
 
 const SLOW_RUNNING_JOB_MS = 15 * 60_000;
@@ -82,17 +83,67 @@ function aheadSummary(queue: MergeQueueSnapshot | undefined, pr: PullRequestStat
   return tested ? `atrás de ${tested} · batch #${active.prNumber}${progress}` : `atrás do batch #${active.prNumber}${progress}`;
 }
 
+function PrAgentLine({
+  theme,
+  label,
+  onPress,
+}: {
+  theme: PluginTheme;
+  label: string;
+  onPress: (() => void) | null;
+}) {
+  const open = label.indexOf("“");
+  const close = label.indexOf("”");
+  const content = (
+    <>
+      <Icon name="Bot" size={12.5} color={onPress ? theme.colors.accent : theme.colors.foregroundMuted} />
+      <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11.5, flexShrink: 1 }}>
+        {open >= 0 && close > open ? (
+          <>
+            {label.slice(0, open)}
+            <Text style={{ color: onPress ? theme.colors.accent : theme.colors.foreground }}>{label.slice(open, close + 1)}</Text>
+            {label.slice(close + 1)}
+          </>
+        ) : onPress ? (
+          <Text style={{ color: theme.colors.accent }}>{label}</Text>
+        ) : (
+          label
+        )}
+      </Text>
+      {onPress ? <Icon name="ArrowUpRight" size={11} color={theme.colors.accent} /> : null}
+    </>
+  );
+  if (onPress) {
+    return (
+      <Pressable
+        accessibilityRole="link"
+        accessibilityLabel={`Abrir agente: ${label}`}
+        onPress={onPress}
+        hitSlop={4}
+        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 5, minWidth: 0, opacity: pressed ? 0.6 : 1 })}
+      >
+        {content}
+      </Pressable>
+    );
+  }
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 5, minWidth: 0 }}>{content}</View>;
+}
+
 export function QueueBody({
   theme,
+  view = null,
   queue,
   pr,
   openReleases,
+  openAgent = null,
   hideStatusBadge = false,
 }: {
   theme: PluginTheme;
+  view?: ReleaseView | null;
   queue: MergeQueueSnapshot | undefined;
   pr: PullRequestStatus;
   openReleases: (() => void) | null;
+  openAgent?: OpenAgent | null;
   /** Hides the header stage badge when the surrounding TimelineNav already shows it. */
   hideStatusBadge?: boolean;
 }) {
@@ -124,6 +175,7 @@ export function QueueBody({
   const runSlow = active && runElapsed !== null && runElapsed >= SLOW_RUN_MS;
   const runElapsedText = formatDuration(runElapsed);
   const showBranch = !branchMatchesTitle(pr.branch, pr.title);
+  const agent = prAgentInfo(view, pr);
   const titleRow = (
     <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6, minWidth: 0, width: "100%" }}>
       <View style={{ marginTop: 2.5 }}>
@@ -188,6 +240,14 @@ export function QueueBody({
             {pr.branch}
           </Text>
         </View>
+      ) : null}
+
+      {agent ? (
+        <PrAgentLine
+          theme={theme}
+          label={agent.label}
+          onPress={openAgent && agent.target ? () => openAgent(agent.target!) : null}
+        />
       ) : null}
 
       {batch ? (
@@ -261,10 +321,12 @@ export function QueuePopover({
   theme,
   pick,
   openReleases,
+  openAgent = null,
 }: {
   theme: PluginTheme;
   pick: (view: ReleaseView) => PullRequestStatus | null;
   openReleases: (() => void) | null;
+  openAgent?: OpenAgent | null;
 }) {
   const { view, error, loading } = useReleaseState();
   const pr = view?.snapshot ? pick(view) : null;
@@ -286,7 +348,7 @@ export function QueuePopover({
         </View>
       ) : (
         <>
-          <QueueBody theme={theme} queue={view.snapshot.queue} pr={pr} openReleases={openReleases} />
+          <QueueBody theme={theme} view={view} queue={view.snapshot.queue} pr={pr} openReleases={openReleases} openAgent={openAgent} />
           {error ? <Text style={{ color: theme.colors.statusWarning, fontSize: 11.5, marginTop: 8 }}>{error}</Text> : null}
         </>
       )}

@@ -2,6 +2,7 @@
 // `navigation.openAgent`; popovers and timeline cards hop through the Releases screen with
 // `?open=<agent>&nonce=<ms>`, and the screen opens the agent once per nonce.
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
+import type { PullRequestStatus } from "../shared/queue-status.ts";
 import { watchSessionLabel, watchSessions } from "../shared/release-copy.ts";
 import type { Release, Session } from "../shared/release-status.ts";
 import type { ReleaseView } from "../shared/rpc.ts";
@@ -23,6 +24,44 @@ export interface WatchLink {
   readonly agentId: string;
   readonly serverId?: string;
   readonly label: string;
+}
+
+export interface PrAgentLink {
+  readonly label: string;
+  readonly target: AgentTarget | null;
+}
+
+/**
+ * Author agent of a PR from its head commit's `Agent-Session` trailer(s), matching `PusherLine`'s
+ * label format and resolving a clickable target whenever Paseo can open that session.
+ */
+export function prAgentInfo(view: ReleaseView | null, pr: Pick<PullRequestStatus, "sessions">): PrAgentLink | null {
+  const sessions = pr.sessions;
+  if (!sessions?.length) return null;
+  let chosen = sessions[0]!;
+  let target = agentTarget(view, chosen);
+  if (!target) {
+    for (let index = 1; index < sessions.length; index++) {
+      const candidate = sessions[index]!;
+      const resolved = agentTarget(view, candidate);
+      if (resolved) {
+        chosen = candidate;
+        target = resolved;
+        break;
+      }
+    }
+  }
+  const title = target && !target.serverId ? agentTitle(view, target.agentId) : null;
+  const harness = chosen.harness === "claude" ? "Claude Code" : "OpenCode";
+  const label =
+    chosen.harness === "paseo"
+      ? title
+        ? `Paseo “${title}”`
+        : `Paseo ${chosen.id.slice(0, 8)}`
+      : title
+        ? `${harness} “${title}”`
+        : `${harness} · ${chosen.host}`;
+  return { label, target };
 }
 
 /**

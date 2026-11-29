@@ -5,7 +5,7 @@ import type { ReleaseView } from "../../shared/rpc.ts";
 import { NOW } from "../../core/test/fakes.ts";
 import { released, minutesAgo, run } from "../../core/test/releases.ts";
 import type { Note } from "../../shared/types.ts";
-import { agentTarget, hopToAgent, localAgent, RELEASES_SCREEN, sessionsOfAgent, takeHop, watchLinks } from "../navigate.ts";
+import { agentTarget, hopToAgent, localAgent, prAgentInfo, RELEASES_SCREEN, sessionsOfAgent, takeHop, watchLinks } from "../navigate.ts";
 
 const HOST = "srv_X";
 
@@ -105,4 +105,25 @@ test("salto pela tela: abre uma vez por nonce, preserva serverId de outro host e
     agentId: "agent-remote",
     serverId: "srv_other",
   });
+});
+
+test("prAgentInfo: resolve agente Paseo local, remoto, OpenCode em agente local e fallback mudo", () => {
+  const view = viewOf(["agent-pusher", "agent-oc"], { "agent-oc": "ses_fix" });
+  assert.equal(prAgentInfo(view, { sessions: undefined }), null);
+  assert.deepEqual(
+    prAgentInfo(view, { sessions: [{ harness: "paseo", host: HOST, id: "agent-pusher" }] }),
+    { label: "Paseo “Aviso”", target: { agentId: "agent-pusher" } },
+  );
+  assert.deepEqual(
+    prAgentInfo(view, { sessions: [{ harness: "paseo", host: "srv_other", id: "agent-elsewhere" }] }),
+    { label: "Paseo agent-el", target: { agentId: "agent-elsewhere", serverId: "srv_other" } },
+  );
+  assert.deepEqual(
+    prAgentInfo(view, { sessions: [{ harness: "opencode", host: "archdev", id: "ses_fix" }] }),
+    { label: "OpenCode · archdev", target: { agentId: "agent-oc" } },
+  );
+  assert.deepEqual(
+    prAgentInfo(view, { sessions: [{ harness: "claude", host: "mac", id: "ses_claude" }] }),
+    { label: "Claude Code · mac", target: null },
+  );
 });

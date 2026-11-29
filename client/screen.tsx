@@ -39,7 +39,7 @@ import {
 import type { ReleaseView } from "../shared/rpc.ts";
 import { refreshReleases, retryReleases, useNow, useReleaseState } from "./data.ts";
 import { Badge, LinkText, MONO, PressText, Sha, Tint, toneColor } from "./kit.tsx";
-import { agentTarget, takeHop, watchLinks, type OpenAgent } from "./navigate.ts";
+import { agentTarget, prAgentInfo, takeHop, watchLinks, type OpenAgent } from "./navigate.ts";
 import { CommitLine, LiveWatch, Pipe, PusherLine, QueueLine, ReleaseHeader, RunnerQueue, SectionLabel, Signals, Spin } from "./release-parts.tsx";
 import { pusherTitle, VerdictBanner } from "./release-popover.tsx";
 
@@ -370,7 +370,19 @@ function VerdictsPanel({ theme, view, compact, now }: { theme: PluginTheme; view
   );
 }
 
-function MergeQueuePanel({ theme, queue, now }: { theme: PluginTheme; queue: MergeQueueSnapshot | undefined; now: Date }) {
+function MergeQueuePanel({
+  theme,
+  view,
+  queue,
+  now,
+  openAgent,
+}: {
+  theme: PluginTheme;
+  view: ReleaseView;
+  queue: MergeQueueSnapshot | undefined;
+  now: Date;
+  openAgent: OpenAgent;
+}) {
   const items = queuedPrs(queue);
   if (!items.length && !queue?.batches.length) return null;
   const count = items.length;
@@ -380,6 +392,7 @@ function MergeQueuePanel({ theme, queue, now }: { theme: PluginTheme; queue: Mer
         {items.map((pr) => {
           const badge = prStageBadge(pr);
           const elapsed = formatShortDuration(ciRunDurationMs(pr, now));
+          const agent = prAgentInfo(view, pr);
           const detail =
             pr.stage === "checking" && pr.runningJobs.length
               ? `rodando: ${pr.runningJobs.join(", ")}`
@@ -409,6 +422,9 @@ function MergeQueuePanel({ theme, queue, now }: { theme: PluginTheme; queue: Mer
                 <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5, fontVariant: ["tabular-nums"] }}>
                   {elapsed}
                 </Text>
+              ) : null}
+              {agent?.target ? (
+                <PressText theme={theme} label="agente" icon="Bot" onPress={() => openAgent(agent.target!)} muted />
               ) : null}
               {pr.dequeue?.runUrl || pr.runUrl ? <LinkText theme={theme} href={pr.dequeue?.runUrl ?? pr.runUrl!} label="CI" muted /> : null}
               <LinkText theme={theme} href={pr.url} label="PR" />
@@ -495,7 +511,7 @@ export function ReleasesScreen({ theme, layout, params, navigation }: PluginScre
           </Panel>
         ) : (
           <>
-            <MergeQueuePanel theme={theme} queue={snapshot.queue} now={now} />
+            <MergeQueuePanel theme={theme} view={view!} queue={snapshot.queue} now={now} openAgent={openAgent} />
             <View style={{ flexDirection: compact ? "column" : "row", gap: 16, alignItems: "flex-start" }}>
               <View style={{ flex: compact ? undefined : 1, alignSelf: "stretch", minWidth: 0 }}>
                 {featured ? (
