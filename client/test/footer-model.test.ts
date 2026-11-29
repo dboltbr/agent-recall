@@ -1,22 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildMergeQueue, prFooterLabel } from "../../shared/queue-status.ts";
-import { buildRelease, buildSnapshot } from "../../shared/release-status.ts";
+import { buildMergeQueue, EMPTY_MERGE_QUEUE, type MergeQueueSnapshot } from "../../shared/queue-status.ts";
+import { buildRelease, buildSnapshot, type Release } from "../../shared/release-status.ts";
 import { NOW } from "../../core/test/fakes.ts";
 import { commit, job, midImages, minutesAgo, run, RUNNERS } from "../../core/test/releases.ts";
-import type { Release } from "../../shared/release-status.ts";
-import type { MergeQueueSnapshot } from "../../shared/queue-status.ts";
 import {
-  buildFooterTimeline,
+  buildFooterOverview,
+  formatCompactAgo,
   prEntryKey,
+  prShortStage,
   releaseEntryKey,
-  resolveTimelineIndex,
-  selectFooterSummary,
-  timelineCenterLabel,
-  timelineNeighborLabel,
+  resolveOverviewTarget,
+  selectFooterRow,
 } from "../footer-model.ts";
 
-function makeSnapshot(releases: Release[], queue: MergeQueueSnapshot) {
+function makeSnapshot(releases: Release[], queue: MergeQueueSnapshot = EMPTY_MERGE_QUEUE) {
   return buildSnapshot({
     repository: "dboltbr/dbolt",
     workflow: "release",
@@ -27,22 +25,24 @@ function makeSnapshot(releases: Release[], queue: MergeQueueSnapshot) {
   });
 }
 
-function finishedRelease(runNumber: number, endedMinutesAgo: number) {
+function finishedRelease(runNumber: number, endedMinutesAgo: number, conclusion: "success" | "failure" = "success") {
   return buildRelease({
     run: run({
       id: 1000 + runNumber,
       run_number: runNumber,
       status: "completed",
-      conclusion: "success",
+      conclusion,
       created_at: minutesAgo(endedMinutesAgo + 15),
       updated_at: minutesAgo(endedMinutesAgo),
     }),
-    jobs: [
-      job("images / shard 0", "success", [endedMinutesAgo + 10, endedMinutesAgo + 5]),
-      job("pins", "success", [endedMinutesAgo + 5, endedMinutesAgo + 3]),
-      job("release-tag", "success", [endedMinutesAgo + 3, endedMinutesAgo + 2]),
-      job("watch", "success", [endedMinutesAgo + 2, endedMinutesAgo]),
-    ],
+    jobs:
+      conclusion === "failure"
+        ? [job("images / shard 0", "failure", [endedMinutesAgo + 10, endedMinutesAgo])]
+        : [
+            job("images / shard 0", "success", [endedMinutesAgo + 10, endedMinutesAgo + 5]),
+            job("pins", "success", [endedMinutesAgo + 5, endedMinutesAgo + 3]),
+            job("release-tag", "success", [endedMinutesAgo + 3, endedMinutesAgo]),
+          ],
     note: null,
     commits: [commit(`sha-${runNumber}`, `feat: release ${runNumber}`, "paseo/srv_X/agent-1")],
     prs: [{ number: runNumber, branch: `feat/rel-${runNumber}`, title: `PR ${runNumber}`, url: `https://gh/pr/${runNumber}` }],
@@ -68,7 +68,48 @@ function activeRelease(runNumber: number) {
   });
 }
 
-test("footer-model: fila ativa vence release finalizado há 22 min e ← abre o último release", () => {
+test("footer-model: release ativo + fila mostra resumo curto sem truncar slug e contador da fila", () => {
+  const queue = buildMergeQueue({
+    pulls: [
+      {
+        number: 950,
+        title: "feat: waiting in queue",
+        html_url: "https://gh/pr/950",
+        draft: false,
+        created_at: minutesAgo(10),
+        updated_at: minutesAgo(2),
+        head: { ref: "feat/very-long-branch-slug-that-never-fits-in-sidebar", sha: "sha950" },
+        labels: [{ name: "queue" }, { name: "queued" }],
+      },
+    ],
+    ciRuns: [],
+    jobsByRunId: new Map(),
+  });
+
+  const live869 = activeRelease(869);
+  const rel868 = finishedRelease(868, 30);
+  const snapshot = makeSnapshot([live869, rel868], queue);
+
+  const row = selectFooterRow(snapshot, NOW);
+  assert.equal(row.label, "Release · img 3/9");
+  assert.equal(row.icon, "Rocket");
+  assert.equal(row.iconTone, "run");
+  assert.deepEqual(row.trailing, { kind: "text", text: "1 fila", tone: "muted" });
+  assert.equal(row.hasPopover, true);
+
+  const overview = buildFooterOverview(snapshot);
+  assert.deepEqual(overview.liveReleases.map((r) => r.number), [869]);
+  assert.deepEqual(overview.queuePrs.map((pr) => pr.number), [950]);
+  assert.equal(overview.latestFinished?.number, 868);
+
+  // Drill-down resolves live, queue, and past releases, returning null if item leaves.
+  assert.equal(resolveOverviewTarget(overview, releaseEntryKey(live869))?.kind, "release");
+  assert.equal(resolveOverviewTarget(overview, prEntryKey({ number: 950 }))?.kind, "queue");
+  assert.equal(resolveOverviewTarget(overview, releaseEntryKey(rel868))?.kind, "release");
+  assert.equal(resolveOverviewTarget(overview, "pr:99999"), null);
+});
+
+test("footer-model: prod ok recente + fila ativa mostra Produção · ok · Xm e contador da fila", () => {
   const queue = buildMergeQueue({
     pulls: [
       {
@@ -111,70 +152,58 @@ test("footer-model: fila ativa vence release finalizado há 22 min e ← abre o 
   });
 
   const rel868 = finishedRelease(868, 22);
-  const rel867 = finishedRelease(867, 80);
-  const snapshot = makeSnapshot([rel868, rel867], queue);
-
-  const summary = selectFooterSummary(snapshot, NOW);
-  assert.equal(summary.kind, "queue");
-  assert.equal(summary.pr.number, 940);
-  assert.equal(summary.others, 1);
-  assert.match(prFooterLabel(summary.pr, summary.others), /^Fila · #940 release-plan-ignore-tes… 1\/2 \+1$/);
-
-  const timeline = buildFooterTimeline(snapshot, NOW);
-  // Order: rel867 → rel868 (latest finished) → #940 (default: checking) → #942 (queued)
-  assert.deepEqual(
-    timeline.entries.map((entry) => entry.key),
-    [releaseEntryKey(rel867), releaseEntryKey(rel868), prEntryKey({ number: 940 }), prEntryKey({ number: 942 })],
-  );
-  assert.equal(timeline.defaultIndex, 2);
-
-  // Left from active queue goes straight to "último release", right goes to "#942".
-  assert.equal(timelineCenterLabel(timeline.entries[2]!, timeline.latestFinishedKey), "verificando na fila");
-  assert.equal(timelineNeighborLabel(timeline.entries[1]!, "prev", timeline, 2), "último release");
-  assert.equal(timelineNeighborLabel(timeline.entries[3]!, "next", timeline, 2), "#942");
-  // Stepping left once more from rel868 shows "release #867".
-  assert.equal(timelineNeighborLabel(timeline.entries[0]!, "prev", timeline, 1), "release #867");
-  assert.equal(timelineNeighborLabel(timeline.entries[2]!, "next", timeline, 1), "fila (2)");
-});
-
-test("footer-model: PR aberto rodando CI também aparece na barra e na direita da timeline", () => {
-  const queue = buildMergeQueue({
-    pulls: [
-      {
-        number: 945,
-        title: "fix: open ci running",
-        html_url: "https://gh/pr/945",
-        draft: false,
-        created_at: minutesAgo(8),
-        updated_at: minutesAgo(1),
-        head: { ref: "fix/open-ci-running", sha: "sha945" },
-        labels: [],
-      },
-    ],
-    ciRuns: [
-      { id: 2, head_branch: "fix/open-ci-running", head_sha: "sha945", status: "in_progress", conclusion: null, html_url: "https://gh/run/2", created_at: minutesAgo(3) },
-    ],
-    jobsByRunId: new Map([
-      [2, [{ name: "ci-pr", status: "in_progress", conclusion: null }]],
-    ]),
-  });
-
-  const rel868 = finishedRelease(868, 25);
   const snapshot = makeSnapshot([rel868], queue);
 
-  const summary = selectFooterSummary(snapshot, NOW);
-  assert.equal(summary.kind, "queue");
-  assert.equal(summary.pr.number, 945);
-  assert.equal(prFooterLabel(summary.pr, summary.others), "CI · #945 open-ci-running 0/1");
+  const row = selectFooterRow(snapshot, NOW);
+  assert.equal(row.label, "Produção · ok · 22m");
+  assert.equal(row.icon, "CircleCheck");
+  assert.equal(row.iconTone, "ok");
+  assert.deepEqual(row.trailing, { kind: "text", text: "2 fila", tone: "run" });
 
-  const timeline = buildFooterTimeline(snapshot, NOW);
-  assert.equal(timeline.defaultIndex, 1);
-  assert.equal(timelineNeighborLabel(timeline.entries[0]!, "prev", timeline, 1), "último release");
-  assert.equal(timelineCenterLabel(timeline.entries[1]!, timeline.latestFinishedKey), "CI em andamento");
+  // When last release is >2h old, queue takes the short label directly.
+  const oldSnapshot = makeSnapshot([finishedRelease(867, 180)], queue);
+  const oldRow = selectFooterRow(oldSnapshot, NOW);
+  assert.equal(oldRow.label, "Fila · testando");
+  assert.deepEqual(oldRow.trailing, { kind: "text", text: "2 fila", tone: "run" });
 });
 
-test("footer-model: PR ejetado mais velho que o último release não rouba o foco, mas fica acessível em →", () => {
-  const queue = buildMergeQueue({
+test("footer-model: falha na fila vence com alerta curto; ejetado mais velho que release verde não rouba alerta", () => {
+  const dequeuedRecent = buildMergeQueue({
+    pulls: [
+      {
+        number: 960,
+        title: "fix: broken test",
+        html_url: "https://gh/pr/960",
+        draft: false,
+        created_at: minutesAgo(20),
+        updated_at: minutesAgo(3),
+        head: { ref: "fix/broken-test", sha: "sha960" },
+        labels: [{ name: "queue" }, { name: "dequeued" }],
+      },
+      {
+        number: 961,
+        title: "feat: queued behind",
+        html_url: "https://gh/pr/961",
+        draft: false,
+        created_at: minutesAgo(10),
+        updated_at: minutesAgo(2),
+        head: { ref: "feat/queued-behind", sha: "sha961" },
+        labels: [{ name: "queue" }, { name: "queued" }],
+      },
+    ],
+    ciRuns: [],
+    jobsByRunId: new Map(),
+  });
+
+  const rel868 = finishedRelease(868, 15);
+  const alertRow = selectFooterRow(makeSnapshot([rel868], dequeuedRecent), NOW);
+  assert.equal(alertRow.icon, "TriangleAlert");
+  assert.equal(alertRow.iconTone, "bad");
+  assert.equal(alertRow.label, "1 falhou · 2 fila");
+  assert.equal(prShortStage(dequeuedRecent.prs[0]!).label, "ejetado");
+
+  // Stale dequeued (older than latest green release) stays in overview without hijacking sidebar alert.
+  const staleDequeued = buildMergeQueue({
     pulls: [
       {
         number: 910,
@@ -190,60 +219,33 @@ test("footer-model: PR ejetado mais velho que o último release não rouba o foc
     ciRuns: [],
     jobsByRunId: new Map(),
   });
-
-  const rel868 = finishedRelease(868, 15);
-  const snapshot = makeSnapshot([rel868], queue);
-
-  const summary = selectFooterSummary(snapshot, NOW);
-  assert.equal(summary.kind, "release");
-  assert.equal(summary.release.number, 868);
-  assert.equal(summary.aheadCount, 1);
-
-  const timeline = buildFooterTimeline(snapshot, NOW);
-  assert.equal(timeline.defaultIndex, 0);
-  assert.equal(timeline.entries.length, 2);
-  assert.equal(timelineNeighborLabel(timeline.entries[1]!, "next", timeline, 0), "fila");
+  const calmRow = selectFooterRow(makeSnapshot([rel868], staleDequeued), NOW);
+  assert.equal(calmRow.label, "Produção · ok · 15m");
+  assert.equal(calmRow.trailing?.kind, "segbar");
 });
 
-test("footer-model: release em andamento fica no centro com ← para o último release e → para a fila", () => {
-  const queue = buildMergeQueue({
-    pulls: [
-      {
-        number: 950,
-        title: "feat: waiting in queue",
-        html_url: "https://gh/pr/950",
-        draft: false,
-        created_at: minutesAgo(10),
-        updated_at: minutesAgo(2),
-        head: { ref: "feat/waiting-in-queue", sha: "sha950" },
-        labels: [{ name: "queue" }, { name: "queued" }],
-      },
-    ],
-    ciRuns: [],
-    jobsByRunId: new Map(),
-  });
+test("footer-model: tudo quieto há mais de 2h mostra 'Último release há {idade}' e abre popover", () => {
+  const twoDaysAgo = finishedRelease(850, 2 * 24 * 60 + 30);
+  const row = selectFooterRow(makeSnapshot([twoDaysAgo]), NOW);
+  assert.equal(row.icon, "Rocket");
+  assert.equal(row.iconTone, null);
+  assert.equal(row.label, "Último release há 2d");
+  assert.equal(row.trailing, null);
+  assert.equal(row.hasPopover, true);
 
-  const live869 = activeRelease(869);
-  const rel868 = finishedRelease(868, 30);
-  const snapshot = makeSnapshot([live869, rel868], queue);
+  const fiveHoursAgo = finishedRelease(851, 5 * 60 + 10);
+  assert.equal(selectFooterRow(makeSnapshot([fiveHoursAgo]), NOW).label, "Último release há 5h");
 
-  const summary = selectFooterSummary(snapshot, NOW);
-  assert.equal(summary.kind, "release");
-  assert.equal(summary.release.number, 869);
-  assert.equal(summary.aheadCount, 1);
+  // Empty snapshot falls back to Releases link without popover.
+  assert.equal(selectFooterRow(makeSnapshot([]), NOW).label, "Releases");
+  assert.equal(selectFooterRow(makeSnapshot([]), NOW).hasPopover, false);
+  assert.equal(formatCompactAgo(minutesAgo(12), NOW), "12m");
+});
 
-  const timeline = buildFooterTimeline(snapshot, NOW);
-  assert.deepEqual(
-    timeline.entries.map((entry) => entry.key),
-    [releaseEntryKey(rel868), releaseEntryKey(live869), prEntryKey({ number: 950 })],
-  );
-  assert.equal(timeline.defaultIndex, 1);
-  assert.equal(timelineNeighborLabel(timeline.entries[0]!, "prev", timeline, 1), "último release");
-  assert.equal(timelineCenterLabel(timeline.entries[1]!, timeline.latestFinishedKey), "em andamento");
-  assert.equal(timelineNeighborLabel(timeline.entries[2]!, "next", timeline, 1), "fila");
-
-  // Stable selection across polls; falls back to default when item leaves.
-  assert.equal(resolveTimelineIndex(timeline, releaseEntryKey(rel868)), 0);
-  assert.equal(resolveTimelineIndex(timeline, "pr:99999"), 1);
-  assert.equal(resolveTimelineIndex(timeline, null), 1);
+test("footer-model: release recente falho destaca problema na sidebar", () => {
+  const broken = finishedRelease(870, 10, "failure");
+  const row = selectFooterRow(makeSnapshot([broken]), NOW);
+  assert.equal(row.label, "Release falhou");
+  assert.equal(row.iconTone, "bad");
+  assert.equal(row.trailing?.kind, "segbar");
 });

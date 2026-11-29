@@ -1,32 +1,35 @@
-// Sidebar footer row and its unified timeline popover:
-// - Row shows what is happening right now: an active release, else active Mergify queue / CI,
-//   else the last finished release for two hours, else "Releases".
-// - Popover lets you step left (←) to the latest and prior finished releases, and right (→)
-//   through active releases and every PR in the merge queue / running CI.
+// Sidebar footer row (short, resize-safe pipeline summary) and its clickable overview popover:
+// - Row shows pipeline status at a glance without long truncated branch slugs.
+// - Popover opens to an Overview (Production + Merge Queue + Last Release) where clicking any
+//   item drills into its full ReleaseBody / QueueBody with a "← Voltar ao overview" header.
 import type { PluginIconProps, PluginTheme } from "@getpaseo/plugin";
 import type { PluginPopoverProps, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, Loading, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { isPrCiActive, prFooterLabel, prStageBadge, type PullRequestStatus } from "../shared/queue-status.ts";
-import { popoverSteps, verdictMark, watchTone } from "../shared/release-copy.ts";
-import { footerLabel, isActive } from "../shared/release-status.ts";
+import { ciRunDurationMs, isPrCiActive, prStageBadge, type PullRequestStatus } from "../shared/queue-status.ts";
+import { popoverSteps, releaseBadge, verdictMark, watchTone, type Tone } from "../shared/release-copy.ts";
+import { formatShortDuration, isActive, RELEASE_REPOSITORY, releaseDurationMs, type Release } from "../shared/release-status.ts";
 import { retryReleases, useNow, useReleaseState } from "./data.ts";
 import {
-  buildFooterTimeline,
+  buildFooterOverview,
+  formatCompactAgo,
+  prEntryKey,
+  prShortStage,
   releaseEntryKey,
-  resolveTimelineIndex,
-  selectFooterSummary,
-  timelineCenterLabel,
-  timelineEntryTone,
-  timelineNeighborLabel,
-  type FooterTimeline,
-  type TimelineEntry,
+  releaseOverviewSubtitle,
+  releaseShortStage,
+  resolveOverviewTarget,
+  selectFooterRow,
+  type FooterRowModel,
 } from "./footer-model.ts";
-import { PressText, SegBar, Tint, toneColor } from "./kit.tsx";
+import { Badge, MONO, PressText, SegBar, Tint, toneColor } from "./kit.tsx";
 import { hopToAgent, RELEASES_SCREEN, type AgentTarget } from "./navigate.ts";
 import { QueueBody } from "./queue-popover.tsx";
+import { Spin } from "./release-parts.tsx";
 import { ReleaseBody } from "./release-popover.tsx";
+
+const QUEUE_PREVIEW_LIMIT = 6;
 
 function QueueSegBar({ theme, pr }: { theme: PluginTheme; pr: PullRequestStatus }) {
   const active = isPrCiActive(pr) || pr.stage === "checking";
@@ -41,96 +44,211 @@ function QueueSegBar({ theme, pr }: { theme: PluginTheme; pr: PullRequestStatus 
   );
 }
 
-function NavButton({
+function OverviewSectionLabel({ theme, label, count }: { theme: PluginTheme; label: string; count?: number }) {
+  return (
+    <Text
+      style={{
+        color: theme.colors.foregroundMuted,
+        opacity: 0.75,
+        fontSize: 10.5,
+        fontWeight: "600",
+        letterSpacing: 0.6,
+        textTransform: "uppercase",
+        marginTop: 10,
+        marginBottom: 4,
+      }}
+    >
+      {count !== undefined ? `${label} (${count})` : label}
+    </Text>
+  );
+}
+
+function LiveReleaseOverviewRow({
   theme,
-  direction,
-  neighbor,
-  timeline,
-  currentIndex,
+  release,
+  now,
   onPress,
 }: {
   theme: PluginTheme;
-  direction: "prev" | "next";
-  neighbor: TimelineEntry | null;
-  timeline: FooterTimeline;
-  currentIndex: number;
+  release: Release;
+  now: Date;
   onPress(): void;
 }) {
-  const arrow = direction === "prev" ? "ChevronLeft" : "ChevronRight";
-  if (!neighbor) {
-    return (
-      <View
-        style={{
-          width: 24,
-          height: 24,
-          alignItems: "center",
-          justifyContent: "center",
-          opacity: 0.25,
-        }}
-      >
-        <Icon name={arrow} size={14} color={theme.colors.foregroundMuted} />
-      </View>
-    );
-  }
-  const label = timelineNeighborLabel(neighbor, direction, timeline, currentIndex);
-  const tone = timelineEntryTone(neighbor);
-  const dotColor = tone !== "muted" ? toneColor(theme, tone) : null;
+  const stage = releaseShortStage(release, now);
+  const duration = formatShortDuration(releaseDurationMs(release, now));
+  const subtitle = releaseOverviewSubtitle(release);
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={direction === "prev" ? `Anterior: ${label}` : `Próximo: ${label}`}
+      accessibilityLabel={`Release #${release.number}, ${stage}. Abrir detalhes`}
       onPress={onPress}
-      hitSlop={4}
       style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 4,
-        height: 24,
-        paddingHorizontal: 7,
-        borderRadius: 6,
+        gap: 3,
+        paddingHorizontal: 8,
+        paddingVertical: 7,
+        borderRadius: 8,
+        backgroundColor: pressed ? theme.colors.surface2 : theme.colors.surface1,
         borderWidth: 1,
         borderColor: theme.colors.border,
-        backgroundColor: pressed ? theme.colors.surface2 : theme.colors.surface1,
-        maxWidth: 136,
+        width: "100%",
+        minWidth: 0,
+        overflow: "hidden",
       })}
     >
-      {direction === "prev" ? <Icon name="ChevronLeft" size={13} color={theme.colors.foreground} /> : null}
-      {dotColor ? <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: dotColor }} /> : null}
-      <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 11.5, flexShrink: 1 }}>
-        {label}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 7, minWidth: 0 }}>
+        {release.status === "queued" ? (
+          <Icon name="Clock" size={13} color={theme.colors.foregroundMuted} />
+        ) : (
+          <Spin color={theme.colors.accent} size={13} />
+        )}
+        <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600", flex: 1, minWidth: 0 }}>
+          {`release #${release.number} · ${stage}`}
+        </Text>
+        <SegBar theme={theme} steps={popoverSteps(release)} watchTone={null} />
+        {duration ? (
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5, fontVariant: ["tabular-nums"] }}>
+            {duration}
+          </Text>
+        ) : null}
+        <Icon name="ChevronRight" size={13} color={theme.colors.foregroundMuted} />
+      </View>
+      <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11.5, paddingLeft: 20 }}>
+        {subtitle}
       </Text>
-      {direction === "next" ? <Icon name="ChevronRight" size={13} color={theme.colors.foreground} /> : null}
     </Pressable>
   );
 }
 
-function TimelineNav({
+function QueueOverviewRow({
   theme,
-  timeline,
-  index,
-  onSelectKey,
+  pr,
+  now,
+  onPress,
 }: {
   theme: PluginTheme;
-  timeline: FooterTimeline;
-  index: number;
-  onSelectKey(key: string | null): void;
+  pr: PullRequestStatus;
+  now: Date;
+  onPress(): void;
 }) {
-  const current = timeline.entries[index]!;
-  const prev = index > 0 ? timeline.entries[index - 1]! : null;
-  const next = index < timeline.entries.length - 1 ? timeline.entries[index + 1]! : null;
-  const offDefault = index !== timeline.defaultIndex;
-  const centerText = timelineCenterLabel(current, timeline.latestFinishedKey);
-  const dotColor = toneColor(theme, timelineEntryTone(current));
-
-  const centerContent = (
-    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, minWidth: 0 }}>
-      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: dotColor }} />
-      <Text numberOfLines={1} style={{ color: offDefault ? theme.colors.accent : theme.colors.foregroundMuted, fontSize: 11.5, fontWeight: "500" }}>
-        {centerText}
+  const stage = prShortStage(pr);
+  const stageColor = toneColor(theme, stage.tone);
+  const elapsed = formatShortDuration(ciRunDurationMs(pr, now));
+  const spinning = (pr.stage === "checking" || pr.stage === "open" || pr.stage === "waiting") && isPrCiActive(pr) && pr.ciState !== "failure";
+  const iconName =
+    pr.stage === "dequeued" || pr.ciState === "failure"
+      ? "CircleX"
+      : pr.stage === "open"
+        ? "CirclePlay"
+        : pr.stage === "queued" || pr.stage === "waiting"
+          ? "Clock"
+          : "GitMerge";
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`PR #${pr.number} ${pr.title}, ${stage.label}. Abrir detalhes`}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 7,
+        paddingHorizontal: 6,
+        paddingVertical: 5,
+        borderRadius: 6,
+        backgroundColor: pressed ? theme.colors.surface2 : "transparent",
+        width: "100%",
+        minWidth: 0,
+        overflow: "hidden",
+      })}
+    >
+      {spinning ? <Spin color={stageColor} size={12.5} /> : <Icon name={iconName} size={12.5} color={stageColor} />}
+      <Text
+        style={{
+          fontFamily: MONO,
+          fontSize: 11.5,
+          fontWeight: "600",
+          color: stage.tone === "bad" ? theme.colors.statusDanger : theme.colors.foreground,
+        }}
+      >
+        {`#${pr.number}`}
       </Text>
-    </View>
+      <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 12, flex: 1, minWidth: 0 }}>
+        {pr.title}
+      </Text>
+      <Text
+        numberOfLines={1}
+        style={{
+          color: stage.tone === "muted" ? theme.colors.foregroundMuted : stageColor,
+          fontSize: 11,
+          fontWeight: stage.tone === "bad" || stage.tone === "run" ? "500" : "400",
+        }}
+      >
+        {stage.label}
+      </Text>
+      {elapsed ? (
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontVariant: ["tabular-nums"] }}>
+          {elapsed}
+        </Text>
+      ) : null}
+      <Icon name="ChevronRight" size={12.5} color={theme.colors.foregroundMuted} />
+    </Pressable>
   );
+}
 
+function LastReleaseOverviewRow({
+  theme,
+  release,
+  now,
+  onPress,
+}: {
+  theme: PluginTheme;
+  release: Release;
+  now: Date;
+  onPress(): void;
+}) {
+  const badge = releaseBadge(release);
+  const mark = verdictMark(release);
+  const color = toneColor(theme, mark.tone);
+  const ago = formatCompactAgo(release.completedAt ?? release.updatedAt, now);
+  const subtitle = releaseOverviewSubtitle(release);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Último release #${release.number}, ${badge.label}. Abrir detalhes`}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        gap: 2,
+        paddingHorizontal: 6,
+        paddingVertical: 6,
+        borderRadius: 7,
+        backgroundColor: pressed ? theme.colors.surface2 : "transparent",
+        width: "100%",
+        minWidth: 0,
+        overflow: "hidden",
+      })}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 7, minWidth: 0 }}>
+        <Icon name={mark.icon} size={13} color={color} />
+        <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "500", flex: 1, minWidth: 0 }}>
+          {`release #${release.number} · ${badge.label}${ago ? (ago === "agora" ? " · agora" : ` · há ${ago}`) : ""}`}
+        </Text>
+        <Icon name="ChevronRight" size={13} color={theme.colors.foregroundMuted} />
+      </View>
+      <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11.5, paddingLeft: 20 }}>
+        {subtitle}
+      </Text>
+    </Pressable>
+  );
+}
+
+function DrilldownHeader({
+  theme,
+  badge,
+  onBack,
+}: {
+  theme: PluginTheme;
+  badge: { readonly label: string; readonly tone: Tone };
+  onBack(): void;
+}) {
   return (
     <View
       style={{
@@ -143,49 +261,32 @@ function TimelineNav({
         borderBottomColor: theme.colors.border,
       }}
     >
-      <NavButton
-        theme={theme}
-        direction="prev"
-        neighbor={prev}
-        timeline={timeline}
-        currentIndex={index}
-        onPress={() => {
-          if (prev) onSelectKey(prev.key);
-        }}
-      />
-      <View style={{ flex: 1, alignItems: "center", minWidth: 0 }}>
-        {offDefault ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${centerText}. Voltar para o estado atual`}
-            onPress={() => onSelectKey(null)}
-            hitSlop={4}
-            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, maxWidth: "100%" })}
-          >
-            {centerContent}
-          </Pressable>
-        ) : (
-          centerContent
-        )}
-      </View>
-      <NavButton
-        theme={theme}
-        direction="next"
-        neighbor={next}
-        timeline={timeline}
-        currentIndex={index}
-        onPress={() => {
-          if (next) onSelectKey(next.key);
-        }}
-      />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Voltar ao overview"
+        onPress={onBack}
+        hitSlop={4}
+        style={({ pressed }) => ({
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 4,
+          opacity: pressed ? 0.6 : 1,
+        })}
+      >
+        <Icon name="ChevronLeft" size={14} color={theme.colors.accent} />
+        <Text style={{ color: theme.colors.accent, fontSize: 12, fontWeight: "500" }}>Voltar ao overview</Text>
+      </Pressable>
+      <View style={{ flex: 1 }} />
+      <Badge theme={theme} tone={badge.tone} label={badge.label} />
     </View>
   );
 }
 
-function FooterTimelinePopover({ theme, close, openScreen }: PluginPopoverProps) {
+function FooterOverviewPopover({ theme, close, openScreen }: PluginPopoverProps) {
   const { view, error, loading } = useReleaseState();
-  const now = useNow(30_000);
+  const now = useNow(15_000);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [showAllQueue, setShowAllQueue] = useState(false);
 
   const openReleases = () => {
     close();
@@ -196,10 +297,13 @@ function FooterTimelinePopover({ theme, close, openScreen }: PluginPopoverProps)
     hopToAgent(openScreen, target);
   };
 
-  const timeline = useMemo(() => buildFooterTimeline(view?.snapshot, now), [view?.snapshot, now]);
-  const index = resolveTimelineIndex(timeline, selectedKey);
-  const current = index >= 0 ? timeline.entries[index]! : null;
-  const hasNav = timeline.entries.length > 1;
+  const overview = useMemo(() => buildFooterOverview(view?.snapshot), [view?.snapshot]);
+  const target = useMemo(() => resolveOverviewTarget(overview, selectedKey), [overview, selectedKey]);
+  const repository = view?.snapshot?.repository ?? RELEASE_REPOSITORY;
+
+  const visibleQueue = showAllQueue ? overview.queuePrs : overview.queuePrs.slice(0, QUEUE_PREVIEW_LIMIT);
+  const hiddenQueueCount = overview.queuePrs.length - visibleQueue.length;
+  const empty = overview.liveReleases.length === 0 && overview.queuePrs.length === 0 && !overview.latestFinished;
 
   return (
     <View style={{ padding: 12, width: 410, maxWidth: "100%" }}>
@@ -212,122 +316,186 @@ function FooterTimelinePopover({ theme, close, openScreen }: PluginPopoverProps)
           </Text>
           {error ? <PressText theme={theme} label="Tentar de novo" icon="RotateCw" onPress={retryReleases} /> : null}
         </View>
-      ) : !current ? (
-        <View style={{ gap: 10 }}>
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12.5 }}>Nenhum release em andamento nem fila ativa.</Text>
-          <PressText theme={theme} label="abrir Releases" onPress={openReleases} />
-        </View>
-      ) : (
+      ) : target ? (
         <>
-          {hasNav ? (
-            <TimelineNav theme={theme} timeline={timeline} index={index} onSelectKey={setSelectedKey} />
-          ) : null}
-          {current.kind === "release" ? (
+          <DrilldownHeader
+            theme={theme}
+            badge={target.kind === "release" ? releaseBadge(target.release) : prStageBadge(target.pr)}
+            onBack={() => setSelectedKey(null)}
+          />
+          {target.kind === "release" ? (
             <ReleaseBody
               theme={theme}
               view={view}
-              release={current.release}
+              release={target.release}
               openReleases={openReleases}
               openAgent={openAgent}
               onSelect={(other) => setSelectedKey(releaseEntryKey(other))}
-              hideStatusBadge={hasNav && current.bucket === "live"}
+              hideStatusBadge
             />
           ) : (
             <QueueBody
               theme={theme}
               queue={view.snapshot.queue}
-              pr={current.pr}
+              pr={target.pr}
               openReleases={openReleases}
-              hideStatusBadge={hasNav}
+              hideStatusBadge
             />
           )}
           {error ? <Text style={{ color: theme.colors.statusWarning, fontSize: 11.5, marginTop: 8 }}>{error}</Text> : null}
         </>
+      ) : empty ? (
+        <View style={{ gap: 10 }}>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12.5 }}>Nenhum release nem fila ativa.</Text>
+          <PressText theme={theme} label="abrir Releases" onPress={openReleases} />
+        </View>
+      ) : (
+        <View style={{ minWidth: 0 }}>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+              paddingBottom: 8,
+              borderBottomWidth: 1,
+              borderBottomColor: theme.colors.border,
+            }}
+          >
+            <Text
+              numberOfLines={1}
+              style={{
+                color: theme.colors.foregroundMuted,
+                fontSize: 11,
+                fontWeight: "600",
+                letterSpacing: 0.5,
+                flex: 1,
+                minWidth: 0,
+              }}
+            >
+              {`PIPELINE · ${repository}`}
+            </Text>
+            <PressText theme={theme} label="Releases" icon="ArrowUpRight" onPress={openReleases} muted />
+          </View>
+
+          {overview.liveReleases.length > 0 ? (
+            <>
+              <OverviewSectionLabel theme={theme} label="Produção" />
+              <View style={{ gap: 6 }}>
+                {overview.liveReleases.map((release) => (
+                  <LiveReleaseOverviewRow
+                    key={release.runId}
+                    theme={theme}
+                    release={release}
+                    now={now}
+                    onPress={() => setSelectedKey(releaseEntryKey(release))}
+                  />
+                ))}
+              </View>
+            </>
+          ) : null}
+
+          {overview.queuePrs.length > 0 ? (
+            <>
+              <OverviewSectionLabel theme={theme} label="Fila de merge" count={overview.queuePrs.length} />
+              <View style={{ gap: 1 }}>
+                {visibleQueue.map((pr) => (
+                  <QueueOverviewRow
+                    key={pr.number}
+                    theme={theme}
+                    pr={pr}
+                    now={now}
+                    onPress={() => setSelectedKey(prEntryKey(pr))}
+                  />
+                ))}
+                {hiddenQueueCount > 0 ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => setShowAllQueue(true)}
+                    hitSlop={4}
+                    style={({ pressed }) => ({ paddingHorizontal: 6, paddingVertical: 4, opacity: pressed ? 0.6 : 1 })}
+                  >
+                    <Text style={{ color: theme.colors.accent, fontSize: 11.5 }}>
+                      {`mostrar mais ${hiddenQueueCount} ${hiddenQueueCount === 1 ? "PR" : "PRs"}`}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </>
+          ) : null}
+
+          {overview.latestFinished ? (
+            <>
+              <OverviewSectionLabel theme={theme} label="Último release" />
+              <LastReleaseOverviewRow
+                theme={theme}
+                release={overview.latestFinished}
+                now={now}
+                onPress={() => setSelectedKey(releaseEntryKey(overview.latestFinished!))}
+              />
+            </>
+          ) : null}
+
+          {error ? <Text style={{ color: theme.colors.statusWarning, fontSize: 11.5, marginTop: 8 }}>{error}</Text> : null}
+        </View>
       )}
     </View>
   );
 }
 
-/** The finished release's verdict mark in its color (`Rocket` while one is in flight). */
-function useVerdictIcon(theme: PluginTheme, mark: ReturnType<typeof verdictMark> | null) {
-  const name = mark?.icon ?? null;
-  const tinted = mark && mark.tone !== "muted" ? toneColor(theme, mark.tone) : null;
+function useRowIcon(theme: PluginTheme, icon: string, tone: Tone | null) {
+  const tinted = tone && tone !== "muted" ? toneColor(theme, tone) : null;
   return useMemo(() => {
-    if (!name) return "Rocket";
-    return function VerdictIcon({ size, color }: PluginIconProps) {
-      return <Icon name={name} size={size} color={tinted ?? color} />;
+    if (!tinted) return icon;
+    return function TintedFooterIcon({ size, color }: PluginIconProps) {
+      return <Icon name={icon} size={size} color={tinted ?? color} />;
     };
-  }, [name, tinted]);
+  }, [icon, tinted]);
 }
 
-/** Colored icon for the footer row when showing a merge-queue or CI item. */
-function useQueueFooterIcon(theme: PluginTheme, pr: PullRequestStatus | null) {
-  const badge = pr ? prStageBadge(pr) : null;
-  const name = !pr
-    ? null
-    : pr.stage === "checking"
-      ? pr.ciState === "failure"
-        ? "CircleX"
-        : "GitMerge"
-      : pr.stage === "dequeued"
-        ? "CircleAlert"
-        : pr.stage === "open"
-          ? "CirclePlay"
-          : pr.ciState === "failure"
-            ? "CircleX"
-            : "Clock";
-  const tinted = badge && badge.tone !== "muted" ? toneColor(theme, badge.tone) : null;
-  return useMemo(() => {
-    if (!name) return "GitMerge";
-    return function QueueFooterIcon({ size, color }: PluginIconProps) {
-      return <Icon name={name} size={size} color={tinted ?? color} />;
-    };
-  }, [name, tinted]);
+function renderTrailing(theme: PluginTheme, trailing: FooterRowModel["trailing"]) {
+  if (!trailing) return undefined;
+  if (trailing.kind === "segbar") {
+    return (
+      <SegBar
+        theme={theme}
+        steps={popoverSteps(trailing.release)}
+        watchTone={isActive(trailing.release) ? null : watchTone(trailing.release)}
+      />
+    );
+  }
+  if (trailing.kind === "queuebar") {
+    return <QueueSegBar theme={theme} pr={trailing.pr} />;
+  }
+  const color = trailing.tone === "muted" ? theme.colors.foregroundMuted : toneColor(theme, trailing.tone);
+  return (
+    <Text
+      numberOfLines={1}
+      style={{
+        color,
+        fontSize: 11,
+        fontWeight: trailing.tone === "bad" ? "600" : "500",
+        fontVariant: ["tabular-nums"],
+      }}
+    >
+      {trailing.text}
+    </Text>
+  );
 }
 
 export function ReleaseFooterItem({ theme, currentScreen, openScreen, openPopover }: PluginSidebarItemProps) {
   const { view } = useReleaseState();
   const now = useNow(30_000);
-  const summary = selectFooterSummary(view?.snapshot, now);
+  const row = selectFooterRow(view?.snapshot, now);
   const onScreen = currentScreen?.screenId === RELEASES_SCREEN;
+  const icon = useRowIcon(theme, row.icon, row.iconTone);
 
-  const release = summary.kind === "release" ? summary.release : null;
-  const mark = release && !isActive(release) ? verdictMark(release) : null;
-  const verdictIcon = useVerdictIcon(theme, mark);
-  const queueIcon = useQueueFooterIcon(theme, summary.kind === "queue" ? summary.pr : null);
-
-  if (summary.kind === "idle") {
-    return <SidebarRow icon="Rocket" label="Releases" active={onScreen} onPress={() => openScreen({ screenId: RELEASES_SCREEN })} />;
-  }
-
-  if (summary.kind === "queue") {
-    return (
-      <SidebarRow
-        icon={queueIcon}
-        label={prFooterLabel(summary.pr, summary.others)}
-        active={onScreen}
-        onPress={() => openPopover(FooterTimelinePopover)}
-        trailing={<QueueSegBar theme={theme} pr={summary.pr} />}
-      />
-    );
-  }
-
-  // `#275 door-form · deploy`, `… · img 4/9`, `… · faltam 7m (+1)` in flight; once finished the
-  // icon tells the verdict and the label is just the PR. The popover says the rest.
-  const label = footerLabel(summary.release, now, summary.others, false);
   return (
     <SidebarRow
-      icon={verdictIcon}
-      label={label}
+      icon={icon}
+      label={row.label}
       active={onScreen}
-      onPress={() => openPopover(FooterTimelinePopover)}
-      trailing={
-        <SegBar
-          theme={theme}
-          steps={popoverSteps(summary.release)}
-          watchTone={isActive(summary.release) ? null : watchTone(summary.release)}
-        />
-      }
+      onPress={row.hasPopover ? () => openPopover(FooterOverviewPopover) : () => openScreen({ screenId: RELEASES_SCREEN })}
+      trailing={renderTrailing(theme, row.trailing)}
     />
   );
 }
