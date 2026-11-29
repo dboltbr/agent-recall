@@ -4,10 +4,12 @@ import {
   buildMergeQueue,
   ciJobDurationMs,
   ciRunDurationMs,
+  dequeueReasonSummary,
   hasActiveQueueWork,
   MergeQueueSnapshotSchema,
   parseBatchName,
   parseBatchPrNumbers,
+  parseMergifyDequeue,
   prForBranch,
   prForSession,
   prFooterLabel,
@@ -19,6 +21,7 @@ import {
   queueFooterLabel,
   type GitHubCiJob,
   type GitHubCiRun,
+  type GitHubIssueComment,
   type GitHubPullRequest,
 } from "../queue-status.ts";
 
@@ -241,4 +244,68 @@ test("pipelinePrs e prFooterLabel: inclui PR aberto rodando CI na ordem checking
   );
   assert.equal(prFooterLabel(ordered[0]!, 5), "Fila · #228 in-batch 1/2 +5");
   assert.equal(prFooterLabel(ordered[3]!, 0), "CI · #225 open-ci 1/2");
+});
+
+test("parseMergifyDequeue extrai o último comentário de ejeção do Mergify, prioriza o job específico e alimenta buildMergeQueue", () => {
+  const olderBody = `<!---
+DO NOT EDIT
+-*- Mergify Payload -*-
+{"version": 1, "state": "dequeued", "left_at": "2026-11-26T23:04:43.133893+00:00", "dequeue_reason": {"code": "CHECKS_FAILED", "label": "checks failed", "message": "The merge conditions cannot be satisfied due to failing checks", "checks": ["ci-queue", "policy"], "checks_count": 2}}
+-*- Mergify Payload End -*-
+-->
+
+- ❌ **Checks failed** · draft [#865](/dboltbr/dbolt/pull/865)
+
+Failing checks:
+- ❌ [\`ci-queue\`](https://github.com/dboltbr/dbolt/actions/runs/45907594292/job/140211462263) ([job log](https://github.com/dboltbr/dbolt/actions/runs/45907594292/job/140211462263))
+- ❌ [\`policy\`](https://github.com/dboltbr/dbolt/actions/runs/45907594292/job/140207961752) ([job log](https://github.com/dboltbr/dbolt/actions/runs/45907594292/job/140207961752))`;
+
+  const latestBody = `<!---
+DO NOT EDIT
+-*- Mergify Payload -*-
+{"version": 1, "state": "dequeued", "left_at": "2026-11-29T01:30:52.314884+00:00", "dequeue_reason": {"code": "CHECKS_FAILED", "label": "checks failed", "message": "The merge conditions cannot be satisfied due to failing checks", "checks": ["ci-queue", "browser-tests (3)"], "checks_count": 2}}
+-*- Mergify Payload End -*-
+-->
+
+- ❌ **Checks failed** · draft [#1025](/dboltbr/dbolt/pull/1025)
+
+Failing checks:
+- ❌ [\`ci-queue\`](https://github.com/dboltbr/dbolt/actions/runs/46210521662/job/141185951809) ([job log](https://github.com/dboltbr/dbolt/actions/runs/46210521662/job/141185951809))
+- ❌ [\`browser-tests (3)\`](https://github.com/dboltbr/dbolt/actions/runs/46210521662/job/141183028050) ([job log](https://github.com/dboltbr/dbolt/actions/runs/46210521662/job/141183028050))`;
+
+  const comments: GitHubIssueComment[] = [
+    { id: 1, user: { login: "mergify[bot]" }, body: olderBody },
+    { id: 2, user: { login: "mergify[bot]" }, body: latestBody },
+    { id: 3, user: { login: "fidelix" }, body: "@mergifyio queue" },
+    { id: 4, user: { login: "someone" }, body: olderBody },
+  ];
+
+  const info = parseMergifyDequeue(comments)!;
+  assert.equal(info.reasonCode, "CHECKS_FAILED");
+  assert.equal(info.draftPrNumber, 1025);
+  assert.equal(info.draftPrUrl, "https://github.com/dboltbr/dbolt/pull/1025");
+  assert.equal(info.runUrl, "https://github.com/dboltbr/dbolt/actions/runs/46210521662");
+  assert.deepEqual(info.failedChecks, [
+    { name: "browser-tests (3)", url: "https://github.com/dboltbr/dbolt/actions/runs/46210521662/job/141183028050" },
+    { name: "ci-queue", url: "https://github.com/dboltbr/dbolt/actions/runs/46210521662/job/141185951809" },
+  ]);
+  assert.equal(dequeueReasonSummary(info), "Falhou no ci-queue (batch #1025)");
+  assert.equal(
+    dequeueReasonSummary({ ...info, reasonCode: "CONFLICTS", draftPrNumber: null }),
+    "Conflito com a main",
+  );
+
+  const queue = buildMergeQueue({
+    pulls: [pr({ number: 746, ref: "feat/site-agent", labels: [{ name: "queue" }, { name: "dequeued" }] })],
+    ciRuns: [
+      { id: 500, head_branch: "feat/site-agent", head_sha: "sha746", status: "completed", conclusion: "success", html_url: "https://gh/pr-run/500", created_at: "2026-11-29T01:10:00Z" },
+    ],
+    jobsByRunId: new Map([[500, [{ name: "lint", status: "completed", conclusion: "success" }]]]),
+    dequeueByPr: new Map([[746, info]]),
+  });
+  assert.deepEqual(MergeQueueSnapshotSchema.parse(JSON.parse(JSON.stringify(queue))), queue);
+  const item = prForBranch(queue, "feat/site-agent")!;
+  assert.equal(item.stage, "dequeued");
+  assert.equal(item.failedJob, "browser-tests (3)");
+  assert.equal(item.dequeue?.draftPrNumber, 1025);
 });

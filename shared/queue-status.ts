@@ -26,6 +26,24 @@ export const CiJobSchema = z.object({
 });
 export type CiJob = z.infer<typeof CiJobSchema>;
 
+export const DequeueCheckSchema = z.object({
+  name: z.string(),
+  url: z.string().nullable(),
+});
+export type DequeueCheck = z.infer<typeof DequeueCheckSchema>;
+
+export const DequeueInfoSchema = z.object({
+  reasonCode: z.string().nullable(),
+  reasonLabel: z.string().nullable(),
+  reasonMessage: z.string().nullable(),
+  leftAt: z.string().nullable(),
+  draftPrNumber: z.number().nullable(),
+  draftPrUrl: z.string().nullable(),
+  runUrl: z.string().nullable(),
+  failedChecks: z.array(DequeueCheckSchema),
+});
+export type DequeueInfo = z.infer<typeof DequeueInfoSchema>;
+
 export const QueueBatchSchema = z.object({
   prNumber: z.number(),
   title: z.string(),
@@ -73,6 +91,8 @@ export const PullRequestStatusSchema = z.object({
   runningJobs: z.array(z.string()),
   failedJob: z.string().nullable(),
   jobs: z.array(CiJobSchema),
+  /** Reason and failing checks from Mergify's latest dequeue comment when `stage === "dequeued"`. */
+  dequeue: DequeueInfoSchema.nullable().optional(),
   /** `Agent-Session` trailer(s) on the PR's head commit, so agents match even off-branch. */
   sessions: z.array(PrSessionSchema).optional(),
   updatedAt: z.string(),
@@ -124,6 +144,13 @@ export interface GitHubCiJob {
   readonly completed_at?: string | null;
 }
 
+export interface GitHubIssueComment {
+  readonly id?: number;
+  readonly body?: string | null;
+  readonly created_at?: string | null;
+  readonly user?: { readonly login?: string | null } | null;
+}
+
 // ── Parsing & building ───────────────────────────────────────────────────────────────────────
 
 export function isMergifyBatchBranch(branch: string): boolean {
@@ -152,6 +179,138 @@ export function parseBatchPrNumbers(title: string, body?: string | null): number
 export function parseBatchName(body?: string | null): string | null {
   if (!body) return null;
   return /for batch \*\*([^*]+)\*\*/i.exec(body)?.[1]?.trim() ?? null;
+}
+
+const MERGIFY_PAYLOAD_RE = /-\*-\s*Mergify Payload\s*-\*-\s*([\s\S]*?)\s*-\*-\s*Mergify Payload End\s*-\*-/;
+const MERGIFY_BOT_RE = /^mergify(?:\[bot\])?$/i;
+const MERGIFY_FAILING_CHECK_RE = /^\s*-\s*❌\s*\[`?([^`\]]+)`?\]\((https?:\/\/[^)\s]+)\)/gm;
+const MERGIFY_DRAFT_PR_RE = /draft\s+\[#(\d+)\]\(([^)\s]+)\)/i;
+const GITHUB_RUN_URL_RE = /^(https:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\/\d+)/;
+
+interface RawMergifyPayload {
+  readonly state?: unknown;
+  readonly left_at?: unknown;
+  readonly dequeue_reason?: {
+    readonly code?: unknown;
+    readonly label?: unknown;
+    readonly message?: unknown;
+    readonly checks?: unknown;
+  } | null;
+}
+
+/** Parses one Mergify status comment; returns details only when its payload has `state: "dequeued"`. */
+export function parseMergifyDequeueComment(body: string | null | undefined, githubOrigin = "https://github.com"): DequeueInfo | null {
+  if (!body) return null;
+  const payloadMatch = MERGIFY_PAYLOAD_RE.exec(body);
+  if (!payloadMatch?.[1]) return null;
+  let payload: RawMergifyPayload;
+  try {
+    payload = JSON.parse(payloadMatch[1]) as RawMergifyPayload;
+  } catch {
+    return null;
+  }
+  if (payload.state !== "dequeued") return null;
+
+  const reason = payload.dequeue_reason && typeof payload.dequeue_reason === "object" ? payload.dequeue_reason : null;
+  const reasonCode = typeof reason?.code === "string" && reason.code.trim() ? reason.code.trim() : null;
+  const reasonLabel = typeof reason?.label === "string" && reason.label.trim() ? reason.label.trim() : null;
+  const reasonMessage = typeof reason?.message === "string" && reason.message.trim() ? reason.message.trim() : null;
+  const leftAt = typeof payload.left_at === "string" ? validTimestamp(payload.left_at) : null;
+
+  const urlByName = new Map<string, string>();
+  for (const match of body.matchAll(MERGIFY_FAILING_CHECK_RE)) {
+    const name = match[1]?.trim();
+    const url = match[2]?.trim();
+    if (name && url && !urlByName.has(name)) urlByName.set(name, url);
+  }
+
+  const orderedNames: string[] = [];
+  const addName = (name: string) => {
+    const trimmed = name.trim();
+    if (trimmed && !orderedNames.includes(trimmed)) orderedNames.push(trimmed);
+  };
+  if (Array.isArray(reason?.checks)) {
+    for (const entry of reason.checks) {
+      if (typeof entry === "string") addName(entry);
+    }
+  }
+  for (const name of urlByName.keys()) addName(name);
+
+  // Surface specific failing jobs ahead of the aggregate `ci-queue` gate.
+  orderedNames.sort((a, b) => Number(a === "ci-queue") - Number(b === "ci-queue"));
+  const failedChecks: DequeueCheck[] = orderedNames.map((name) => ({
+    name,
+    url: urlByName.get(name) ?? null,
+  }));
+
+  const draftMatch = MERGIFY_DRAFT_PR_RE.exec(body);
+  const draftPrNumber = draftMatch?.[1] ? Number(draftMatch[1]) : null;
+  const rawDraftUrl = draftMatch?.[2]?.trim() ?? null;
+  const draftPrUrl =
+    rawDraftUrl && draftPrNumber
+      ? rawDraftUrl.startsWith("http://") || rawDraftUrl.startsWith("https://")
+        ? rawDraftUrl
+        : `${githubOrigin.replace(/\/$/, "")}${rawDraftUrl.startsWith("/") ? "" : "/"}${rawDraftUrl}`
+      : null;
+
+  let runUrl: string | null = null;
+  for (const check of failedChecks) {
+    if (!check.url) continue;
+    const runMatch = GITHUB_RUN_URL_RE.exec(check.url);
+    if (runMatch?.[1]) {
+      runUrl = runMatch[1];
+      break;
+    }
+  }
+
+  return {
+    reasonCode,
+    reasonLabel,
+    reasonMessage,
+    leftAt,
+    draftPrNumber: draftPrNumber && Number.isInteger(draftPrNumber) ? draftPrNumber : null,
+    draftPrUrl,
+    runUrl,
+    failedChecks,
+  };
+}
+
+/** Finds the latest Mergify dequeue comment in a PR's comments list (ordered oldest-first by GitHub). */
+export function parseMergifyDequeue(comments: readonly GitHubIssueComment[], githubOrigin = "https://github.com"): DequeueInfo | null {
+  for (let index = comments.length - 1; index >= 0; index--) {
+    const comment = comments[index]!;
+    const login = comment.user?.login;
+    if (login && !MERGIFY_BOT_RE.test(login)) continue;
+    const parsed = parseMergifyDequeueComment(comment.body, githubOrigin);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+
+/** Most specific failing check from a Mergify dequeue payload (avoids the aggregate `ci-queue` when possible). */
+export function primaryDequeueCheck(dequeue: DequeueInfo | null | undefined): DequeueCheck | null {
+  if (!dequeue?.failedChecks.length) return null;
+  return dequeue.failedChecks.find((check) => check.name !== "ci-queue") ?? dequeue.failedChecks[0] ?? null;
+}
+
+/** Concise pt-BR summary of why Mergify ejected a PR from the merge queue. */
+export function dequeueReasonSummary(dequeue: DequeueInfo | null | undefined): string {
+  if (!dequeue) return "Removido da fila pelo Mergify; corrija o CI ou conflitos e recoloque o label queue.";
+  const batchSuffix = dequeue.draftPrNumber ? ` (batch #${dequeue.draftPrNumber})` : "";
+  switch (dequeue.reasonCode) {
+    case "CHECKS_FAILED":
+      return `Falhou no ci-queue${batchSuffix}`;
+    case "CONFLICTS":
+    case "PULL_REQUEST_UNMERGEABLE":
+    case "UNMERGEABLE":
+      return `Conflito com a main${batchSuffix}`;
+    case "QUEUE_CONDITIONS_NO_LONGER_MATCH":
+      return "Condições da fila deixaram de ser atendidas";
+    case "MANUAL":
+      return "Removido manualmente da fila";
+    default:
+      return dequeue.reasonMessage ?? dequeue.reasonLabel ?? "Removido da fila pelo Mergify.";
+  }
 }
 
 export function ciRunState(run: Pick<GitHubCiRun, "status" | "conclusion"> | null | undefined): PrCiState {
@@ -228,12 +387,15 @@ export interface BuildMergeQueueInput {
   readonly jobsByRunId?: ReadonlyMap<number, readonly GitHubCiJob[]>;
   /** `Agent-Session` refs parsed from each PR's head commit, keyed by `head.sha`. */
   readonly sessionsBySha?: ReadonlyMap<string, readonly SessionRef[]>;
+  /** Mergify dequeue reason and failing queue checks keyed by PR number (only for `dequeued` PRs). */
+  readonly dequeueByPr?: ReadonlyMap<number, DequeueInfo | null>;
 }
 
 export function buildMergeQueue(input: BuildMergeQueueInput): MergeQueueSnapshot {
   const runs = [...input.ciRuns].sort((a, b) => b.id - a.id);
   const jobsByRunId = input.jobsByRunId ?? new Map<number, readonly GitHubCiJob[]>();
   const sessionsBySha = input.sessionsBySha ?? new Map<string, readonly SessionRef[]>();
+  const dequeueByPr = input.dequeueByPr ?? new Map<number, DequeueInfo | null>();
   const sessionsOf = (sha: string): PrSession[] | undefined => {
     const found = sessionsBySha.get(sha);
     if (!found?.length) return undefined;
@@ -314,6 +476,8 @@ export function buildMergeQueue(input: BuildMergeQueueInput): MergeQueueSnapshot
     const hasQueued = labels.includes("queued");
     const hasDequeued = labels.includes("dequeued");
     const stage: QueueStage = hasDequeued ? "dequeued" : hasQueued ? "queued" : hasQueue ? "waiting" : "open";
+    const dequeue = stage === "dequeued" ? (dequeueByPr.get(pr.number) ?? null) : null;
+    const failedJob = summary.failedJob ?? primaryDequeueCheck(dequeue)?.name ?? null;
     return {
       number: pr.number,
       title: pr.title,
@@ -329,6 +493,8 @@ export function buildMergeQueue(input: BuildMergeQueueInput): MergeQueueSnapshot
       runUrl: run?.html_url ?? null,
       ...runTimestamps(run),
       ...summary,
+      failedJob,
+      ...(dequeue ? { dequeue } : {}),
       ...(sessions ? { sessions } : {}),
       updatedAt: pr.updated_at,
     };

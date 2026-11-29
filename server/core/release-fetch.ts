@@ -9,8 +9,12 @@ import {
   hasActiveQueueWork,
   isMergifyBatchBranch,
   matchCiRun,
+  parseBatchPrNumbers,
+  parseMergifyDequeue,
+  type DequeueInfo,
   type GitHubCiJob,
   type GitHubCiRun,
+  type GitHubIssueComment,
   type GitHubPullRequest,
   type MergeQueueSnapshot,
 } from "./queue-status.ts";
@@ -211,6 +215,8 @@ export function createReleaseSource(options: ReleaseSourceOptions): ReleaseSourc
   const ranges = new Map<string, readonly GitHubCommit[]>();
   /** PR head commit trailers are immutable: keyed by `head.sha`. */
   const headCommitSessions = new Map<string, readonly SessionRef[]>();
+  /** Mergify dequeue comment parsed per PR number, invalidated whenever `pr.updated_at` moves. */
+  const dequeueCache = new Map<number, { readonly updatedAt: string; readonly info: DequeueInfo | null }>();
   /** Merged pull requests per release commit SHA (immutable once merged). */
   const commitPulls = new Map<string, readonly ReleasePr[]>();
   let snapshot: ReleaseSnapshot | null = null;
@@ -446,7 +452,53 @@ export function createReleaseSource(options: ReleaseSourceOptions): ReleaseSourc
           }
         });
       }
-      lastQueue = buildMergeQueue({ pulls, ciRuns: runs, jobsByRunId, sessionsBySha });
+      const batchPrNumbers = new Set<number>();
+      for (const pr of pulls) {
+        if (isMergifyBatchBranch(pr.head.ref)) {
+          for (const num of parseBatchPrNumbers(pr.title, pr.body)) batchPrNumbers.add(num);
+        }
+      }
+      const dequeuedPulls = pulls.filter(
+        (pr) =>
+          !isMergifyBatchBranch(pr.head.ref) &&
+          !batchPrNumbers.has(pr.number) &&
+          (pr.labels ?? []).some((label) => label.name === "dequeued"),
+      );
+      const dequeuedSet = new Set(dequeuedPulls.map((pr) => pr.number));
+      for (const num of dequeueCache.keys()) {
+        if (!dequeuedSet.has(num)) dequeueCache.delete(num);
+      }
+      const dequeueByPr = new Map<number, DequeueInfo | null>();
+      const uncachedDequeued: GitHubPullRequest[] = [];
+      for (const pr of dequeuedPulls) {
+        const cached = dequeueCache.get(pr.number);
+        if (cached && cached.updatedAt === pr.updated_at) {
+          dequeueByPr.set(pr.number, cached.info);
+        } else {
+          uncachedDequeued.push(pr);
+        }
+      }
+      if (uncachedDequeued.length > 0) {
+        await pool(uncachedDequeued, async (pr) => {
+          try {
+            const comments: GitHubIssueComment[] = [];
+            for (let page = 1; page <= 5; page++) {
+              const body = await get<readonly GitHubIssueComment[]>(
+                `repos/${repository}/issues/${pr.number}/comments?per_page=100&page=${page}`,
+                token,
+              );
+              comments.push(...body);
+              if (body.length < 100) break;
+            }
+            const info = parseMergifyDequeue(comments);
+            dequeueCache.set(pr.number, { updatedAt: pr.updated_at, info });
+            dequeueByPr.set(pr.number, info);
+          } catch (error) {
+            options.log.warn(`comentários de ejeção do PR #${pr.number}: ${describe(error)}`);
+          }
+        });
+      }
+      lastQueue = buildMergeQueue({ pulls, ciRuns: runs, jobsByRunId, sessionsBySha, dequeueByPr });
       return lastQueue;
     } catch {
       return lastQueue;

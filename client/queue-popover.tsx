@@ -6,6 +6,7 @@ import { Pressable, Text, View } from "react-native";
 import {
   ciJobDurationMs,
   ciRunDurationMs,
+  dequeueReasonSummary,
   prStageBadge,
   type CiJob,
   type MergeQueueSnapshot,
@@ -103,7 +104,22 @@ export function QueueBody({
   const badge = prStageBadge(pr);
   const ahead = aheadSummary(queue, pr);
   const batch = pr.batchPrNumber ? (queue?.batches.find((item) => item.prNumber === pr.batchPrNumber) ?? null) : null;
-  const jobsTitle = pr.stage === "checking" ? "Jobs do ci-queue" : "Jobs do CI";
+  const dequeue = pr.stage === "dequeued" ? (pr.dequeue ?? null) : null;
+  const dequeueFailedJobs: CiJob[] = dequeue
+    ? dequeue.failedChecks.map((check) => ({ name: check.name, state: "failure", url: check.url }))
+    : [];
+  const jobsTitle =
+    pr.stage === "checking"
+      ? "Jobs do ci-queue"
+      : pr.stage === "dequeued"
+        ? pr.total > 0
+          ? `Jobs do ci-pr (branch) · ${pr.done}/${pr.total}`
+          : "Jobs do ci-pr (branch)"
+        : "Jobs do CI";
+  const showHeaderJobCount = pr.total > 0 && !(pr.stage === "dequeued" && pr.ciState === "success");
+  const primaryRunUrl = dequeue?.runUrl ?? pr.runUrl;
+  const primaryRunLabel = dequeue?.runUrl ? "ver ci-queue" : "ver CI";
+  const secondaryPrRunUrl = dequeue?.runUrl && pr.runUrl && pr.runUrl !== dequeue.runUrl ? pr.runUrl : null;
   const runElapsed = ciRunDurationMs(pr, now);
   const runSlow = active && runElapsed !== null && runElapsed >= SLOW_RUN_MS;
   const runElapsedText = formatDuration(runElapsed);
@@ -158,7 +174,7 @@ export function QueueBody({
             {runElapsedText}
           </Text>
         ) : null}
-        {pr.total > 0 ? (
+        {showHeaderJobCount ? (
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5, fontVariant: ["tabular-nums"] }}>
             {`${pr.done}/${pr.total}`}
           </Text>
@@ -187,7 +203,28 @@ export function QueueBody({
 
       {ahead ? <QueueLine theme={theme} text={ahead} /> : null}
       {pr.stage === "dequeued" ? (
-        <QueueLine theme={theme} text="Removido da fila pelo Mergify; corrija o CI ou conflitos e recoloque o label queue." />
+        dequeue ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 8, minWidth: 0 }}>
+            <Icon name="CircleAlert" size={12} color={theme.colors.statusDanger} />
+            <Text numberOfLines={2} style={{ color: theme.colors.foregroundMuted, fontSize: 12, flex: 1, minWidth: 0 }}>
+              {dequeueReasonSummary(dequeue)}
+            </Text>
+            {dequeue.draftPrUrl ? <LinkText theme={theme} href={dequeue.draftPrUrl} label="ver batch" muted /> : null}
+          </View>
+        ) : (
+          <QueueLine theme={theme} text={dequeueReasonSummary(null)} />
+        )
+      ) : null}
+
+      {dequeueFailedJobs.length > 0 ? (
+        <>
+          <SectionLabel theme={theme}>Falhou no ci-queue</SectionLabel>
+          <View>
+            {dequeueFailedJobs.map((job) => (
+              <JobRow key={`dequeue:${job.name}`} theme={theme} job={job} now={now} />
+            ))}
+          </View>
+        </>
       ) : null}
 
       {pr.jobs.length > 0 ? (
@@ -208,9 +245,10 @@ export function QueueBody({
         </View>
       ) : null}
 
-      {pr.runUrl || openReleases ? (
+      {primaryRunUrl || openReleases ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 14, marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
-          {pr.runUrl ? <LinkText theme={theme} href={pr.runUrl} icon="Play" label="ver CI" /> : null}
+          {primaryRunUrl ? <LinkText theme={theme} href={primaryRunUrl} icon="Play" label={primaryRunLabel} /> : null}
+          {secondaryPrRunUrl ? <LinkText theme={theme} href={secondaryPrRunUrl} label="ver ci-pr" muted /> : null}
           <View style={{ flex: 1 }} />
           {openReleases ? <PressText theme={theme} label="abrir Releases" onPress={openReleases} muted /> : null}
         </View>

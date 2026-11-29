@@ -410,7 +410,7 @@ function MergeQueuePanel({ theme, queue, now }: { theme: PluginTheme; queue: Mer
                   {elapsed}
                 </Text>
               ) : null}
-              {pr.runUrl ? <LinkText theme={theme} href={pr.runUrl} label="CI" muted /> : null}
+              {pr.dequeue?.runUrl || pr.runUrl ? <LinkText theme={theme} href={pr.dequeue?.runUrl ?? pr.runUrl!} label="CI" muted /> : null}
               <LinkText theme={theme} href={pr.url} label="PR" />
             </View>
           );

@@ -397,3 +397,86 @@ test("watchCheckRun: o check run da própria tentativa da release; o de outra re
   assert.equal(watchCheckRun([{ ...mine, started_at: null }], release, own), null, "sem horário, a tentativa é desconhecida");
   assert.equal(watchCheckRun([mine], release, { run_started_at: null }), null);
 });
+
+test("loadQueue: busca comentários de ejeção só para PR dequeued e cacheia por updated_at", async () => {
+  const { state } = fixture();
+  const github = api(state);
+  let prUpdatedAt = "2026-11-29T01:31:00Z";
+  let commentCalls = 0;
+  const mergifyBody = `<!---
+DO NOT EDIT
+-*- Mergify Payload -*-
+{"version": 1, "state": "dequeued", "left_at": "2026-11-29T01:30:52Z", "dequeue_reason": {"code": "CHECKS_FAILED", "label": "checks failed", "message": "The merge conditions cannot be satisfied due to failing checks", "checks": ["ci-queue", "browser-tests (3)"], "checks_count": 2}}
+-*- Mergify Payload End -*-
+-->
+
+- ❌ **Checks failed** · draft [#1025](/dboltbr/dbolt/pull/1025)
+
+Failing checks:
+- ❌ [\`browser-tests (3)\`](https://github.com/dboltbr/dbolt/actions/runs/46210521662/job/141183028050)`;
+
+  const fetch: typeof github.fetch = async (url, init) => {
+    if (url.endsWith(PULLS_PATH)) {
+      return new Response(
+        JSON.stringify([
+          {
+            number: 746,
+            title: "feat: site-agent",
+            html_url: "https://github.com/dboltbr/dbolt/pull/746",
+            draft: false,
+            created_at: "2026-11-26T20:00:00Z",
+            updated_at: prUpdatedAt,
+            head: { ref: "feat/site-agent", sha: "sha746" },
+            labels: [{ name: "queue" }, { name: "dequeued" }],
+          },
+          {
+            number: 750,
+            title: "feat: queued-ok",
+            html_url: "https://github.com/dboltbr/dbolt/pull/750",
+            draft: false,
+            created_at: "2026-11-29T01:00:00Z",
+            updated_at: "2026-11-29T01:05:00Z",
+            head: { ref: "feat/queued-ok", sha: "sha750" },
+            labels: [{ name: "queue" }, { name: "queued" }],
+          },
+        ]),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.includes("/issues/746/comments")) {
+      commentCalls++;
+      return new Response(JSON.stringify([{ id: 10, user: { login: "mergify[bot]" }, body: mergifyBody }]), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (url.includes("/issues/750/comments")) {
+      throw new Error("não deve buscar comentários para PR que não está dequeued");
+    }
+    if (url.includes("/commits/sha746") || url.includes("/commits/sha750")) {
+      return new Response(JSON.stringify(commit("sha", "feat: x")), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return github.fetch(url, init);
+  };
+
+  const source = createReleaseSource({ fetch, clock: fixedClock(), log: quietLog });
+  const first = await source.load({ token: "t", notes: NOTES });
+  const pr746 = first.queue?.prs.find((item) => item.number === 746)!;
+  assert.equal(pr746.stage, "dequeued");
+  assert.equal(pr746.failedJob, "browser-tests (3)");
+  assert.equal(pr746.dequeue?.draftPrNumber, 1025);
+  assert.equal(pr746.dequeue?.runUrl, "https://github.com/dboltbr/dbolt/actions/runs/46210521662");
+  assert.equal(commentCalls, 1);
+
+  // Same updated_at: served from cache without touching the comments route.
+  await source.load({ token: "t", notes: NOTES });
+  assert.equal(commentCalls, 1);
+
+  // updated_at moved: re-reads comments.
+  prUpdatedAt = "2026-11-29T01:40:00Z";
+  await source.load({ token: "t", notes: NOTES });
+  assert.equal(commentCalls, 2);
+});
