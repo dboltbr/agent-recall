@@ -14,6 +14,7 @@ import { retryReleases, useNow, useReleaseState } from "./data.ts";
 import {
   buildFooterOverview,
   formatCompactAgo,
+  isPrProblem,
   prEntryKey,
   prShortStage,
   releaseEntryKey,
@@ -301,7 +302,9 @@ function FooterOverviewPopover({ theme, close, openScreen }: PluginPopoverProps)
   const target = useMemo(() => resolveOverviewTarget(overview, selectedKey), [overview, selectedKey]);
   const repository = view?.snapshot?.repository ?? RELEASE_REPOSITORY;
 
-  const visibleQueue = showAllQueue ? overview.queuePrs : overview.queuePrs.slice(0, QUEUE_PREVIEW_LIMIT);
+  const problemCount = overview.queuePrs.filter(isPrProblem).length;
+  const previewLimit = Math.max(QUEUE_PREVIEW_LIMIT, problemCount);
+  const visibleQueue = showAllQueue ? overview.queuePrs : overview.queuePrs.slice(0, previewLimit);
   const hiddenQueueCount = overview.queuePrs.length - visibleQueue.length;
   const empty = overview.liveReleases.length === 0 && overview.queuePrs.length === 0 && !overview.latestFinished;
 

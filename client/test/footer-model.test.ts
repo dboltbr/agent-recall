@@ -249,3 +249,36 @@ test("footer-model: release recente falho destaca problema na sidebar", () => {
   assert.equal(row.iconTone, "bad");
   assert.equal(row.trailing?.kind, "segbar");
 });
+
+test("footer-model: overview coloca PRs falhos/ejetados sempre no topo da fila", () => {
+  const pulls = [
+    ...Array.from({ length: 8 }, (_, index) => ({
+      number: 970 + index,
+      title: `feat: queued ${index}`,
+      html_url: `https://gh/pr/${970 + index}`,
+      draft: false,
+      created_at: minutesAgo(30 - index),
+      updated_at: minutesAgo(5),
+      head: { ref: `feat/queued-${index}`, sha: `sha${970 + index}` },
+      labels: [{ name: "queue" }, { name: "queued" }],
+    })),
+    {
+      number: 999,
+      title: "fix: failed ci in queue",
+      html_url: "https://gh/pr/999",
+      draft: false,
+      created_at: minutesAgo(10),
+      updated_at: minutesAgo(1),
+      head: { ref: "fix/failed-ci", sha: "sha999" },
+      labels: [{ name: "queue" }, { name: "dequeued" }],
+    },
+  ];
+  const queue = buildMergeQueue({ pulls, ciRuns: [], jobsByRunId: new Map() });
+  const snapshot = makeSnapshot([finishedRelease(868, 20)], queue);
+
+  const row = selectFooterRow(snapshot, NOW);
+  assert.equal(row.label, "1 falhou · 9 fila");
+
+  const overview = buildFooterOverview(snapshot);
+  assert.equal(overview.queuePrs[0]?.number, 999);
+});

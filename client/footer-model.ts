@@ -66,7 +66,7 @@ function isRecentFinished(release: Release | null, now: Date): boolean {
   return !Number.isNaN(ended) && now.getTime() - ended <= RECENT_VERDICT_MS;
 }
 
-function isPrProblem(pr: PullRequestStatus): boolean {
+export function isPrProblem(pr: PullRequestStatus): boolean {
   return pr.stage === "dequeued" || pr.ciState === "failure";
 }
 
@@ -271,13 +271,14 @@ export function selectFooterRow(snapshot: ReleaseSnapshot | null | undefined, no
   };
 }
 
-/** Overview data for the clickable footer popover (Option 3). */
+/** Overview data for the clickable footer popover (Option 3); failed/dequeued PRs always surface first. */
 export function buildFooterOverview(snapshot: ReleaseSnapshot | null | undefined): FooterOverview {
   if (!snapshot) {
     return { liveReleases: [], queuePrs: [], latestFinished: null, pastReleases: [] };
   }
   const liveReleases = activeReleases(snapshot);
-  const queuePrs = pipelinePrs(snapshot.queue);
+  const rawQueue = pipelinePrs(snapshot.queue);
+  const queuePrs = [...rawQueue.filter(isPrProblem), ...rawQueue.filter((pr) => !isPrProblem(pr))];
   const finished = snapshot.releases.filter((release) => !isActive(release) && !isSuperseded(release));
   return {
     liveReleases,
