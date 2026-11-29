@@ -19812,6 +19812,20 @@ var CiJobSchema = external_exports.object({
   startedAt: external_exports.string().nullable().optional(),
   completedAt: external_exports.string().nullable().optional()
 });
+var DequeueCheckSchema = external_exports.object({
+  name: external_exports.string(),
+  url: external_exports.string().nullable()
+});
+var DequeueInfoSchema = external_exports.object({
+  reasonCode: external_exports.string().nullable(),
+  reasonLabel: external_exports.string().nullable(),
+  reasonMessage: external_exports.string().nullable(),
+  leftAt: external_exports.string().nullable(),
+  draftPrNumber: external_exports.number().nullable(),
+  draftPrUrl: external_exports.string().nullable(),
+  runUrl: external_exports.string().nullable(),
+  failedChecks: external_exports.array(DequeueCheckSchema)
+});
 var QueueBatchSchema = external_exports.object({
   prNumber: external_exports.number(),
   title: external_exports.string(),
@@ -19855,6 +19869,8 @@ var PullRequestStatusSchema = external_exports.object({
   runningJobs: external_exports.array(external_exports.string()),
   failedJob: external_exports.string().nullable(),
   jobs: external_exports.array(CiJobSchema),
+  /** Reason and failing checks from Mergify's latest dequeue comment when `stage === "dequeued"`. */
+  dequeue: DequeueInfoSchema.nullable().optional(),
   /** `Agent-Session` trailer(s) on the PR's head commit, so agents match even off-branch. */
   sessions: external_exports.array(PrSessionSchema).optional(),
   updatedAt: external_exports.string()
@@ -19884,6 +19900,87 @@ function parseBatchPrNumbers(title, body) {
 function parseBatchName(body) {
   if (!body) return null;
   return /for batch \*\*([^*]+)\*\*/i.exec(body)?.[1]?.trim() ?? null;
+}
+var MERGIFY_PAYLOAD_RE = /-\*-\s*Mergify Payload\s*-\*-\s*([\s\S]*?)\s*-\*-\s*Mergify Payload End\s*-\*-/;
+var MERGIFY_BOT_RE = /^mergify(?:\[bot\])?$/i;
+var MERGIFY_FAILING_CHECK_RE = /^\s*-\s*❌\s*\[`?([^`\]]+)`?\]\((https?:\/\/[^)\s]+)\)/gm;
+var MERGIFY_DRAFT_PR_RE = /draft\s+\[#(\d+)\]\(([^)\s]+)\)/i;
+var GITHUB_RUN_URL_RE = /^(https:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\/\d+)/;
+function parseMergifyDequeueComment(body, githubOrigin = "https://github.com") {
+  if (!body) return null;
+  const payloadMatch = MERGIFY_PAYLOAD_RE.exec(body);
+  if (!payloadMatch?.[1]) return null;
+  let payload;
+  try {
+    payload = JSON.parse(payloadMatch[1]);
+  } catch {
+    return null;
+  }
+  if (payload.state !== "dequeued") return null;
+  const reason = payload.dequeue_reason && typeof payload.dequeue_reason === "object" ? payload.dequeue_reason : null;
+  const reasonCode = typeof reason?.code === "string" && reason.code.trim() ? reason.code.trim() : null;
+  const reasonLabel = typeof reason?.label === "string" && reason.label.trim() ? reason.label.trim() : null;
+  const reasonMessage = typeof reason?.message === "string" && reason.message.trim() ? reason.message.trim() : null;
+  const leftAt = typeof payload.left_at === "string" ? validTimestamp(payload.left_at) : null;
+  const urlByName = /* @__PURE__ */ new Map();
+  for (const match of body.matchAll(MERGIFY_FAILING_CHECK_RE)) {
+    const name = match[1]?.trim();
+    const url2 = match[2]?.trim();
+    if (name && url2 && !urlByName.has(name)) urlByName.set(name, url2);
+  }
+  const orderedNames = [];
+  const addName = (name) => {
+    const trimmed = name.trim();
+    if (trimmed && !orderedNames.includes(trimmed)) orderedNames.push(trimmed);
+  };
+  if (Array.isArray(reason?.checks)) {
+    for (const entry of reason.checks) {
+      if (typeof entry === "string") addName(entry);
+    }
+  }
+  for (const name of urlByName.keys()) addName(name);
+  orderedNames.sort((a, b) => Number(a === "ci-queue") - Number(b === "ci-queue"));
+  const failedChecks = orderedNames.map((name) => ({
+    name,
+    url: urlByName.get(name) ?? null
+  }));
+  const draftMatch = MERGIFY_DRAFT_PR_RE.exec(body);
+  const draftPrNumber = draftMatch?.[1] ? Number(draftMatch[1]) : null;
+  const rawDraftUrl = draftMatch?.[2]?.trim() ?? null;
+  const draftPrUrl = rawDraftUrl && draftPrNumber ? rawDraftUrl.startsWith("http://") || rawDraftUrl.startsWith("https://") ? rawDraftUrl : `${githubOrigin.replace(/\/$/, "")}${rawDraftUrl.startsWith("/") ? "" : "/"}${rawDraftUrl}` : null;
+  let runUrl = null;
+  for (const check2 of failedChecks) {
+    if (!check2.url) continue;
+    const runMatch = GITHUB_RUN_URL_RE.exec(check2.url);
+    if (runMatch?.[1]) {
+      runUrl = runMatch[1];
+      break;
+    }
+  }
+  return {
+    reasonCode,
+    reasonLabel,
+    reasonMessage,
+    leftAt,
+    draftPrNumber: draftPrNumber && Number.isInteger(draftPrNumber) ? draftPrNumber : null,
+    draftPrUrl,
+    runUrl,
+    failedChecks
+  };
+}
+function parseMergifyDequeue(comments, githubOrigin = "https://github.com") {
+  for (let index = comments.length - 1; index >= 0; index--) {
+    const comment = comments[index];
+    const login = comment.user?.login;
+    if (login && !MERGIFY_BOT_RE.test(login)) continue;
+    const parsed = parseMergifyDequeueComment(comment.body, githubOrigin);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+function primaryDequeueCheck(dequeue) {
+  if (!dequeue?.failedChecks.length) return null;
+  return dequeue.failedChecks.find((check2) => check2.name !== "ci-queue") ?? dequeue.failedChecks[0] ?? null;
 }
 function ciRunState(run) {
   if (!run) return "none";
@@ -19943,6 +20040,7 @@ function buildMergeQueue(input2) {
   const runs = [...input2.ciRuns].sort((a, b) => b.id - a.id);
   const jobsByRunId = input2.jobsByRunId ?? /* @__PURE__ */ new Map();
   const sessionsBySha = input2.sessionsBySha ?? /* @__PURE__ */ new Map();
+  const dequeueByPr = input2.dequeueByPr ?? /* @__PURE__ */ new Map();
   const sessionsOf = (sha) => {
     const found = sessionsBySha.get(sha);
     if (!found?.length) return void 0;
@@ -20017,6 +20115,8 @@ function buildMergeQueue(input2) {
     const hasQueued = labels.includes("queued");
     const hasDequeued = labels.includes("dequeued");
     const stage = hasDequeued ? "dequeued" : hasQueued ? "queued" : hasQueue ? "waiting" : "open";
+    const dequeue = stage === "dequeued" ? dequeueByPr.get(pr.number) ?? null : null;
+    const failedJob = summary.failedJob ?? primaryDequeueCheck(dequeue)?.name ?? null;
     return {
       number: pr.number,
       title: pr.title,
@@ -20032,6 +20132,8 @@ function buildMergeQueue(input2) {
       runUrl: run?.html_url ?? null,
       ...runTimestamps(run),
       ...summary,
+      failedJob,
+      ...dequeue ? { dequeue } : {},
       ...sessions ? { sessions } : {},
       updatedAt: pr.updated_at
     };
@@ -21093,6 +21195,7 @@ function createReleaseSource(options) {
   const finishedJobs = /* @__PURE__ */ new Map();
   const ranges = /* @__PURE__ */ new Map();
   const headCommitSessions = /* @__PURE__ */ new Map();
+  const dequeueCache = /* @__PURE__ */ new Map();
   const commitPulls = /* @__PURE__ */ new Map();
   let snapshot = null;
   let runners = [];
@@ -21294,7 +21397,50 @@ function createReleaseSource(options) {
           }
         });
       }
-      lastQueue = buildMergeQueue({ pulls, ciRuns: runs, jobsByRunId, sessionsBySha });
+      const batchPrNumbers = /* @__PURE__ */ new Set();
+      for (const pr of pulls) {
+        if (isMergifyBatchBranch(pr.head.ref)) {
+          for (const num of parseBatchPrNumbers(pr.title, pr.body)) batchPrNumbers.add(num);
+        }
+      }
+      const dequeuedPulls = pulls.filter(
+        (pr) => !isMergifyBatchBranch(pr.head.ref) && !batchPrNumbers.has(pr.number) && (pr.labels ?? []).some((label) => label.name === "dequeued")
+      );
+      const dequeuedSet = new Set(dequeuedPulls.map((pr) => pr.number));
+      for (const num of dequeueCache.keys()) {
+        if (!dequeuedSet.has(num)) dequeueCache.delete(num);
+      }
+      const dequeueByPr = /* @__PURE__ */ new Map();
+      const uncachedDequeued = [];
+      for (const pr of dequeuedPulls) {
+        const cached2 = dequeueCache.get(pr.number);
+        if (cached2 && cached2.updatedAt === pr.updated_at) {
+          dequeueByPr.set(pr.number, cached2.info);
+        } else {
+          uncachedDequeued.push(pr);
+        }
+      }
+      if (uncachedDequeued.length > 0) {
+        await pool(uncachedDequeued, async (pr) => {
+          try {
+            const comments = [];
+            for (let page = 1; page <= 5; page++) {
+              const body = await get(
+                `repos/${repository}/issues/${pr.number}/comments?per_page=100&page=${page}`,
+                token
+              );
+              comments.push(...body);
+              if (body.length < 100) break;
+            }
+            const info = parseMergifyDequeue(comments);
+            dequeueCache.set(pr.number, { updatedAt: pr.updated_at, info });
+            dequeueByPr.set(pr.number, info);
+          } catch (error62) {
+            options.log.warn(`coment\xE1rios de eje\xE7\xE3o do PR #${pr.number}: ${describe3(error62)}`);
+          }
+        });
+      }
+      lastQueue = buildMergeQueue({ pulls, ciRuns: runs, jobsByRunId, sessionsBySha, dequeueByPr });
       return lastQueue;
     } catch {
       return lastQueue;
@@ -23017,7 +23163,7 @@ async function main() {
     stateDir,
     claudePid,
     pid: process.pid,
-    sha: true ? "70193c1abc7c0dc5d116928c243123bcb3b0f610" : "unknown",
+    sha: true ? "5aa0c9044f14243217c60c88b79388cc70e61f73" : "unknown",
     clock,
     fetch: (url2, init) => fetch(url2, init),
     exec: nodeExec,
