@@ -8,6 +8,8 @@ import type { Note } from "../../shared/types.ts";
 import { agentTarget, hopToAgent, localAgent, prAgentInfo, RELEASES_SCREEN, sessionsOfAgent, takeHop, watchLinks } from "../navigate.ts";
 
 const HOST = "srv_X";
+/** Hosts the app has online: `srv_other` is reachable, `srv_unknown` is not. */
+const HOSTS: ReadonlySet<string> = new Set([HOST, "srv_other"]);
 
 function redRelease() {
   return buildRelease({
@@ -39,18 +41,18 @@ function viewOf(agents: string[], openCode: Record<string, string> = {}): Releas
 
 test("watchLinks: agentes locais existentes + agentes Paseo de outro host com serverId; o agente do cartão conta como existente", () => {
   const release = redRelease();
-  assert.deepEqual(watchLinks(viewOf(["agent-pusher", "agent-notified"]), release), [
+  assert.deepEqual(watchLinks(viewOf(["agent-pusher", "agent-notified"]), release, HOSTS), [
     { agentId: "agent-pusher", label: "push · “Aviso”" },
     { agentId: "agent-notified", label: "avisada · agente agent-no" },
     { agentId: "agent-elsewhere", serverId: "srv_other", label: "dona · agente agent-el" },
   ]);
   assert.deepEqual(
-    watchLinks(null, release, ["agent-pusher"]).map((link) => link.agentId),
+    watchLinks(null, release, HOSTS, ["agent-pusher"]).map((link) => link.agentId),
     ["agent-pusher"],
     "sem view: só o agente conhecido",
   );
-  assert.equal(agentTarget(viewOf(["agent-pusher"]), { harness: "paseo", host: HOST, id: "agent-gone" }), null);
-  assert.deepEqual(agentTarget(viewOf(["agent-pusher"]), { harness: "paseo", host: "srv_other", id: "agent-elsewhere" }), {
+  assert.equal(agentTarget(viewOf(["agent-pusher"]), { harness: "paseo", host: HOST, id: "agent-gone" }, HOSTS), null);
+  assert.deepEqual(agentTarget(viewOf(["agent-pusher"]), { harness: "paseo", host: "srv_other", id: "agent-elsewhere" }, HOSTS), {
     agentId: "agent-elsewhere",
     serverId: "srv_other",
   });
@@ -60,7 +62,7 @@ test("watchLinks: sessão OpenCode que um agente Paseo deste daemon roda vira li
   const release = redRelease();
   const view = viewOf(["agent-pusher", "agent-oc"], { "agent-oc": "ses_fix" });
   assert.deepEqual(
-    watchLinks(view, release).map((link) => ({ agentId: link.agentId, ...(link.serverId ? { serverId: link.serverId } : {}) })),
+    watchLinks(view, release, HOSTS).map((link) => ({ agentId: link.agentId, ...(link.serverId ? { serverId: link.serverId } : {}) })),
     [{ agentId: "agent-pusher" }, { agentId: "agent-oc" }, { agentId: "agent-elsewhere", serverId: "srv_other" }],
   );
   assert.equal(localAgent(view, { harness: "opencode", host: "archdev", id: "ses_fix" }), "agent-oc");
@@ -81,7 +83,7 @@ test("sessionsOfAgent: o agente vale pelo ref paseo e pela sessão OpenCode que 
     { harness: "paseo", host: HOST, id: "agent-oc" },
     { harness: "opencode", host: "felipe-win", id: "ses_oc" },
   ]);
-  assert.equal(watchLinks(view, release)[0]?.agentId, "agent-oc");
+  assert.equal(watchLinks(view, release, HOSTS)[0]?.agentId, "agent-oc");
 });
 
 test("salto pela tela: abre uma vez por nonce, preserva serverId de outro host e ignora salto velho", () => {
@@ -109,21 +111,39 @@ test("salto pela tela: abre uma vez por nonce, preserva serverId de outro host e
 
 test("prAgentInfo: resolve agente Paseo local, remoto, OpenCode em agente local e fallback mudo", () => {
   const view = viewOf(["agent-pusher", "agent-oc"], { "agent-oc": "ses_fix" });
-  assert.equal(prAgentInfo(view, { sessions: undefined }), null);
+  assert.equal(prAgentInfo(view, { sessions: undefined }, HOSTS), null);
   assert.deepEqual(
-    prAgentInfo(view, { sessions: [{ harness: "paseo", host: HOST, id: "agent-pusher" }] }),
+    prAgentInfo(view, { sessions: [{ harness: "paseo", host: HOST, id: "agent-pusher" }] }, HOSTS),
     { label: "Paseo “Aviso”", target: { agentId: "agent-pusher" } },
   );
   assert.deepEqual(
-    prAgentInfo(view, { sessions: [{ harness: "paseo", host: "srv_other", id: "agent-elsewhere" }] }),
+    prAgentInfo(view, { sessions: [{ harness: "paseo", host: "srv_other", id: "agent-elsewhere" }] }, HOSTS),
     { label: "Paseo agent-el", target: { agentId: "agent-elsewhere", serverId: "srv_other" } },
   );
   assert.deepEqual(
-    prAgentInfo(view, { sessions: [{ harness: "opencode", host: "archdev", id: "ses_fix" }] }),
+    prAgentInfo(view, { sessions: [{ harness: "opencode", host: "archdev", id: "ses_fix" }] }, HOSTS),
     { label: "OpenCode · archdev", target: { agentId: "agent-oc" } },
   );
   assert.deepEqual(
-    prAgentInfo(view, { sessions: [{ harness: "claude", host: "mac", id: "ses_claude" }] }),
+    prAgentInfo(view, { sessions: [{ harness: "claude", host: "mac", id: "ses_claude" }] }, HOSTS),
     { label: "Claude Code · mac", target: null },
+  );
+});
+
+test("agente Paseo em host que o app não tem online: rótulo sem link, nunca serverId inalcançável", () => {
+  const view = viewOf(["agent-pusher"]);
+  const remote = { harness: "paseo", host: "srv_unknown", id: "95331e71-agent" } as const;
+  assert.equal(agentTarget(view, remote, HOSTS), null, "host não configurado");
+  assert.equal(agentTarget(view, { ...remote, host: "srv_other" }, new Set([HOST])), null, "host configurado mas offline");
+  assert.deepEqual(prAgentInfo(view, { sessions: [remote] }, HOSTS), { label: "Paseo 95331e71", target: null });
+  assert.deepEqual(
+    prAgentInfo(view, { sessions: [remote, { harness: "paseo", host: "srv_other", id: "agent-elsewhere" }] }, HOSTS),
+    { label: "Paseo agent-el", target: { agentId: "agent-elsewhere", serverId: "srv_other" } },
+    "prefere a sessão que o app consegue abrir",
+  );
+  assert.deepEqual(
+    watchLinks(view, redRelease(), new Set([HOST])).map((link) => link.agentId),
+    ["agent-pusher"],
+    "dona em srv_other some quando o host não está online",
   );
 });

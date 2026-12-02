@@ -7,6 +7,7 @@ import { watchSessionLabel, watchSessions } from "../shared/release-copy.ts";
 import type { Release, Session } from "../shared/release-status.ts";
 import type { ReleaseView } from "../shared/rpc.ts";
 import { agentTitle } from "./data.ts";
+import type { ReachableHosts } from "./hosts.ts";
 
 export const RELEASES_SCREEN = "releases";
 /** A hop older than this is a reload or a history entry, not a click. */
@@ -35,15 +36,19 @@ export interface PrAgentLink {
  * Author agent of a PR from its head commit's `Agent-Session` trailer(s), matching `PusherLine`'s
  * label format and resolving a clickable target whenever Paseo can open that session.
  */
-export function prAgentInfo(view: ReleaseView | null, pr: Pick<PullRequestStatus, "sessions">): PrAgentLink | null {
+export function prAgentInfo(
+  view: ReleaseView | null,
+  pr: Pick<PullRequestStatus, "sessions">,
+  hosts: ReachableHosts,
+): PrAgentLink | null {
   const sessions = pr.sessions;
   if (!sessions?.length) return null;
   let chosen = sessions[0]!;
-  let target = agentTarget(view, chosen);
+  let target = agentTarget(view, chosen, hosts);
   if (!target) {
     for (let index = 1; index < sessions.length; index++) {
       const candidate = sessions[index]!;
-      const resolved = agentTarget(view, candidate);
+      const resolved = agentTarget(view, candidate, hosts);
       if (resolved) {
         chosen = candidate;
         target = resolved;
@@ -65,14 +70,19 @@ export function prAgentInfo(view: ReleaseView | null, pr: Pick<PullRequestStatus
 }
 
 /**
- * Vigia links the app can open: local Paseo agents that exist, Paseo agents on other hosts
+ * Vigia links the app can open: local Paseo agents that exist, Paseo agents on other reachable hosts
  * (`serverId: session.host`), and OpenCode sessions run by a local Paseo agent. `known` adds
  * local agents that exist for sure, such as the agent a timeline card lives in.
  */
-export function watchLinks(view: ReleaseView | null, release: Release, known: readonly string[] = []): WatchLink[] {
+export function watchLinks(
+  view: ReleaseView | null,
+  release: Release,
+  hosts: ReachableHosts,
+  known: readonly string[] = [],
+): WatchLink[] {
   const links: WatchLink[] = [];
   for (const entry of watchSessions(release)) {
-    const target = agentTarget(view, entry.session, known);
+    const target = agentTarget(view, entry.session, hosts, known);
     if (!target || links.some((link) => link.agentId === target.agentId && link.serverId === target.serverId)) continue;
     const title = target.serverId ? null : agentTitle(view, target.agentId);
     links.push({
@@ -85,11 +95,16 @@ export function watchLinks(view: ReleaseView | null, release: Release, known: re
 }
 
 /** Only incident handoff links (`owner`, `notified`, `blocked`) — avoids repeating the pusher shown in the header. */
-export function incidentLinks(view: ReleaseView | null, release: Release, known: readonly string[] = []): WatchLink[] {
+export function incidentLinks(
+  view: ReleaseView | null,
+  release: Release,
+  hosts: ReachableHosts,
+  known: readonly string[] = [],
+): WatchLink[] {
   const links: WatchLink[] = [];
   for (const entry of watchSessions(release)) {
     if (!entry.kinds.some((kind) => kind !== "push")) continue;
-    const target = agentTarget(view, entry.session, known);
+    const target = agentTarget(view, entry.session, hosts, known);
     if (!target || links.some((link) => link.agentId === target.agentId && link.serverId === target.serverId)) continue;
     const title = target.serverId ? null : agentTitle(view, target.agentId);
     links.push({
@@ -104,10 +119,16 @@ export function incidentLinks(view: ReleaseView | null, release: Release, known:
 /**
  * Navigation target for a session, or null when the app cannot open it:
  * - local Paseo agent that exists on this daemon (or is in `known`),
- * - remote Paseo agent on another host (passes `serverId` so the Paseo client routes to it),
+ * - remote Paseo agent on another host this app has online in `hosts` (passes `serverId` so the
+ *   Paseo client routes to it); a host the app does not have would hang on "Connecting to srv_…",
  * - local Paseo agent running the OpenCode session.
  */
-export function agentTarget(view: ReleaseView | null, session: Session, known: readonly string[] = []): AgentTarget | null {
+export function agentTarget(
+  view: ReleaseView | null,
+  session: Session,
+  hosts: ReachableHosts,
+  known: readonly string[] = [],
+): AgentTarget | null {
   if (session.harness === "opencode") {
     const id = view?.agents.find((agent) => agent.openCodeSession === session.id)?.id ?? null;
     return id ? { agentId: id } : null;
@@ -118,7 +139,7 @@ export function agentTarget(view: ReleaseView | null, session: Session, known: r
   if (session.host === view.host) {
     return view.agents.some((agent) => agent.id === session.id) ? { agentId: session.id } : null;
   }
-  return session.host ? { agentId: session.id, serverId: session.host } : null;
+  return session.host && hosts.has(session.host) ? { agentId: session.id, serverId: session.host } : null;
 }
 
 /**

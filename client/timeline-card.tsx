@@ -13,6 +13,7 @@ import { isActive, RELEASE_REPOSITORY, type Release } from "../shared/release-st
 import { cardView, releaseOpen } from "./card-view.ts";
 import { useNow, useReleaseState } from "./data.ts";
 import { Card, LinkText, PressText } from "./kit.tsx";
+import { useReachableHosts } from "./hosts.ts";
 import { clientHop, watchLinks } from "./navigate.ts";
 import {
   CommitLine,
@@ -51,9 +52,10 @@ export function ReleaseTimelineCard({ item, theme, layout, agentId }: PluginTime
 
 function useWatch(release: Release, agentId: string): WatchTargets | null {
   const { view } = useReleaseState();
+  const hosts = useReachableHosts();
   const hop = clientHop();
   // The card lives in the agent that pushed, so that agent exists even when the view is cold.
-  return hop ? { links: watchLinks(view, release, [agentId]), open: hop } : null;
+  return hop ? { links: watchLinks(view, release, hosts, [agentId]), open: hop } : null;
 }
 
 interface EntryProps {

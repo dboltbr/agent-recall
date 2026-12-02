@@ -17,6 +17,7 @@ import { formatDuration } from "../shared/release-status.ts";
 import type { ReleaseView } from "../shared/rpc.ts";
 import { retryReleases, useNow, useReleaseState } from "./data.ts";
 import { Badge, LinkText, MONO, PressText, Sha, toneColor } from "./kit.tsx";
+import { useReachableHosts } from "./hosts.ts";
 import { prAgentInfo, type OpenAgent } from "./navigate.ts";
 import { QueueLine, SectionLabel, Spin } from "./release-parts.tsx";
 
@@ -152,6 +153,7 @@ export function QueueBody({
     pr.ciState === "queued" ||
     pr.jobs.some((job) => job.state === "running" || job.state === "queued");
   const now = useNow(active ? 1_000 : 15_000);
+  const hosts = useReachableHosts();
   const badge = prStageBadge(pr);
   const ahead = aheadSummary(queue, pr);
   const batch = pr.batchPrNumber ? (queue?.batches.find((item) => item.prNumber === pr.batchPrNumber) ?? null) : null;
@@ -175,7 +177,7 @@ export function QueueBody({
   const runSlow = active && runElapsed !== null && runElapsed >= SLOW_RUN_MS;
   const runElapsedText = formatDuration(runElapsed);
   const showBranch = !branchMatchesTitle(pr.branch, pr.title);
-  const agent = prAgentInfo(view, pr);
+  const agent = prAgentInfo(view, pr, hosts);
   const titleRow = (
     <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6, minWidth: 0, width: "100%" }}>
       <View style={{ marginTop: 2.5 }}>

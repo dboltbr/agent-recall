@@ -39,6 +39,7 @@ import {
 import type { ReleaseView } from "../shared/rpc.ts";
 import { refreshReleases, retryReleases, useNow, useReleaseState } from "./data.ts";
 import { Badge, LinkText, MONO, PressText, Sha, Tint, toneColor } from "./kit.tsx";
+import { useReachableHosts } from "./hosts.ts";
 import { agentTarget, prAgentInfo, takeHop, watchLinks, type OpenAgent } from "./navigate.ts";
 import { CommitLine, LiveWatch, Pipe, PusherLine, QueueLine, ReleaseHeader, RunnerQueue, SectionLabel, Signals, Spin } from "./release-parts.tsx";
 import { pusherTitle, VerdictBanner } from "./release-popover.tsx";
@@ -179,7 +180,8 @@ function RunPanel({
   const images = release.steps.find((step) => step.id === "images")!;
   const lanes = imageLanes(release, now);
   const queue = active ? queueSummary(snapshot) : null;
-  const pusherTarget = release.pusher ? agentTarget(view, release.pusher) : null;
+  const hosts = useReachableHosts();
+  const pusherTarget = release.pusher ? agentTarget(view, release.pusher, hosts) : null;
   return (
     <Panel theme={theme}>
       <ReleaseHeader theme={theme} release={release} now={now} icon={!active} />
@@ -192,7 +194,7 @@ function RunPanel({
         onPress={pusherTarget ? () => openAgent(pusherTarget) : null}
       />
       <View style={{ marginTop: 18, marginBottom: 6 }}>
-        <Pipe theme={theme} release={release} now={now} compact={compact} watch={{ links: watchLinks(view, release), open: openAgent }} />
+        <Pipe theme={theme} release={release} now={now} compact={compact} watch={{ links: watchLinks(view, release, hosts), open: openAgent }} />
       </View>
       {lanes.length ? (
         <>
@@ -383,6 +385,7 @@ function MergeQueuePanel({
   now: Date;
   openAgent: OpenAgent;
 }) {
+  const hosts = useReachableHosts();
   const items = queuedPrs(queue);
   if (!items.length && !queue?.batches.length) return null;
   const count = items.length;
@@ -392,7 +395,7 @@ function MergeQueuePanel({
         {items.map((pr) => {
           const badge = prStageBadge(pr);
           const elapsed = formatShortDuration(ciRunDurationMs(pr, now));
-          const agent = prAgentInfo(view, pr);
+          const agent = prAgentInfo(view, pr, hosts);
           const detail =
             pr.stage === "checking" && pr.runningJobs.length
               ? `rodando: ${pr.runningJobs.join(", ")}`

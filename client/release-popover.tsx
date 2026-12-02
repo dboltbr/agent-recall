@@ -11,6 +11,7 @@ import { isActive, queueSummary, releaseLabel, waitingFor, type Release } from "
 import type { ReleaseView } from "../shared/rpc.ts";
 import { agentTitle, retryReleases, useNow, useReleaseState } from "./data.ts";
 import { Banner, LinkText, PressText } from "./kit.tsx";
+import { useReachableHosts } from "./hosts.ts";
 import { agentTarget, incidentLinks, localAgent, type OpenAgent } from "./navigate.ts";
 import { CommitLine, OtherReleases, PusherLine, QueueLine, ReleaseHeader, SectionLabel, Signals, StepList } from "./release-parts.tsx";
 
@@ -59,8 +60,9 @@ export function ReleaseBody({
   const snapshot = view.snapshot!;
   const active = isActive(release);
   const held = waitingFor(snapshot, release);
-  const pusherTarget = release.pusher ? agentTarget(view, release.pusher) : null;
-  const watch = openAgent ? { links: incidentLinks(view, release), open: openAgent } : null;
+  const hosts = useReachableHosts();
+  const pusherTarget = release.pusher ? agentTarget(view, release.pusher, hosts) : null;
+  const watch = openAgent ? { links: incidentLinks(view, release, hosts), open: openAgent } : null;
   const runnerProblem = active ? runnerAlert(snapshot) : null;
   return (
     <View>
