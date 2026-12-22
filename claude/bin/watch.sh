@@ -2,6 +2,14 @@
 # agent-recall watcher for one Claude Code process, started by the plugin's asyncRewake hooks.
 # `rearm` (PostToolUse) skips node when this process already has a live watcher: it runs after
 # every tool call. Nothing here may print to stdout.
+# A one-off `claude -p` waits for its hooks before it exits: a watcher would hold it for up to 24 h.
+# Paseo's sessions are `sdk-cli` too, but they last, and take their messages as stream-json.
+if [ "$CLAUDE_CODE_ENTRYPOINT" = sdk-cli ]; then
+  case "$(ps -ww -o args= -p "$CLAUDE_PID")" in
+    *"--input-format stream-json"* | *"--input-format=stream-json"*) ;;
+    *) exit 0 ;;
+  esac
+fi
 state="$HOME/.local/state/agent-recall/claude"
 if [ "$1" = rearm ] && [ -n "$CLAUDE_PID" ] && [ -f "$state/armed/$CLAUDE_PID/holder" ]; then
   holder=$(sed -n 's/.*"pid":\([0-9][0-9]*\).*/\1/p' "$state/armed/$CLAUDE_PID/holder")

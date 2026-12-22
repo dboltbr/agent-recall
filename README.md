@@ -135,6 +135,9 @@ O Claude Code não tem processo de plugin: o plugin (`claude/`, marketplace `age
 deste repositório) roda um vigia dentro de cada processo do Claude Code, por hooks `asyncRewake`
 (`timeout` 86400). Um hook `asyncRewake` que sai 2 acorda o modelo com o próprio stderr.
 
+- **Fora do `claude -p` avulso.** Ele espera os hooks antes de sair, e o vigia o prenderia por até
+  24 h; nele o `bin/watch.sh` sai na hora. As sessões do Paseo também são `sdk-cli`, mas duram: o
+  `--input-format stream-json` nos argumentos do `CLAUDE_PID` as distingue.
 - **Um vigia por processo.** `SessionStart` (partida, resume, `/clear`, compact) e `Stop` armam
   o vigia e gravam a sessão atual em `~/.local/state/agent-recall/claude/pids/<CLAUDE_PID>`;
   `PostToolUse` só rearma (o `bin/watch.sh` sai na hora quando o processo já tem vigia vivo, sem

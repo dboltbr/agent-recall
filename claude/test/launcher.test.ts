@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import { chmod, mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -54,4 +54,28 @@ test("launcher: PATH de hook curto ganha os lugares de instalação, node velho 
     assert.ok(dirs.includes(wanted), `${wanted} no PATH do filho`);
   }
   assert.equal(await readFile(join(home, "wrong"), "utf8").catch(() => null), null, "node 18 não roda o vigia");
+});
+
+test("launcher: não prende um `claude -p` avulso, mas vigia as sessões que duram", async () => {
+  const home = await tempState();
+  const watches = async (entrypoint: string, args: string[]) => {
+    const bin = await mkdtemp(join(home, "bin-"));
+    const out = join(bin, "ran");
+    await fakeNode(bin, 22, out);
+    const claude = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "--", ...args]);
+    try {
+      const env = { HOME: home, PATH: `${bin}:/usr/bin:/bin`, CLAUDE_PID: String(claude.pid), CLAUDE_CODE_ENTRYPOINT: entrypoint };
+      await new Promise<void>((resolve, reject) =>
+        execFile("/bin/sh", [launcher], { env, timeout: 10_000 }, (error) => (error ? reject(error) : resolve())),
+      );
+    } finally {
+      claude.kill();
+    }
+    return readFile(out, "utf8").then(() => true, () => false);
+  };
+  assert.equal(await watches("sdk-cli", ["-p", "Reply OK"]), false);
+  assert.equal(await watches("sdk-cli", ["--output-format", "stream-json", "-p", "Reply OK"]), false);
+  assert.equal(await watches("sdk-cli", ["--output-format", "stream-json", "--input-format", "stream-json"]), true, "Paseo");
+  assert.equal(await watches("cli", []), true);
+  assert.equal(await watches("claude-desktop", []), true);
 });
