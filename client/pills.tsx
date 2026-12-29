@@ -15,7 +15,7 @@ import type { ReleaseView } from "../shared/rpc.ts";
 import { releaseState, subscribeReleases, useReleaseState } from "./data.ts";
 import { directorySnapshot, matchesRepository, subscribeDirectory } from "./directory.ts";
 import { ButtonIcon } from "./kit.tsx";
-import { hopToAgent, sessionsOfAgent } from "./navigate.ts";
+import { hopToAgent, RELEASES_SCREEN, sessionsOfAgent } from "./navigate.ts";
 import { QueuePopover } from "./queue-popover.tsx";
 import { ReleasePopover } from "./release-popover.tsx";
 
@@ -94,7 +94,10 @@ export function startReleasePills(client: PluginClientContext): () => void {
       <ReleasePopover
         theme={theme}
         pick={(view) => (agentId ? releaseOfAgent(view, agentId) : null)}
-        openReleases={null}
+        openReleases={() => {
+          close();
+          client.openScreen({ screenId: RELEASES_SCREEN });
+        }}
         openAgent={(target) => {
           close();
           hopToAgent((input) => client.openScreen(input), target);
@@ -111,7 +114,10 @@ export function startReleasePills(client: PluginClientContext): () => void {
       <QueuePopover
         theme={theme}
         pick={(view) => (agentId ? prOfAgent(view, agentId, workspaceId) : null)}
-        openReleases={null}
+        openReleases={() => {
+          close();
+          client.openScreen({ screenId: RELEASES_SCREEN });
+        }}
         openAgent={(target) => {
           close();
           hopToAgent((input) => client.openScreen(input), target);

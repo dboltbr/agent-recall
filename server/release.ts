@@ -1,18 +1,21 @@
 // Release status in the Paseo daemon: the tracker the watcher ticks (one poller), the view the
-// RPCs serve to the composer pill, the snapshot cache other harnesses read, and the push
-// notifications. The pill is the only UI surface; nothing is appended to agent timelines.
-import { mkdir, rename, writeFile } from "node:fs/promises";
+// RPCs serve, and the timeline cards appended to the agent that pushed. The daemon API (`paseo`)
+// only exists inside handler and hook calls, so the plugin entry hands it over with `attach`.
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { defineAgentTool, type AgentToolDefinition, type PluginNotificationSendInput, type PluginNotifications } from "@getpaseo/plugin/server";
+import { defineAgentTool, type AgentToolDefinition, type PluginHandlerContext, type PluginNotificationSendInput, type PluginNotifications } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { readHandoffs } from "./core/host.ts";
 import { noticeKey, noticeText, releaseNotices, type ReleaseNotice } from "./core/notifications.ts";
+import { createCardPublisher, pusherAgent, type CardAppend, type CardPublisher, type CardStore } from "./core/release-cards.ts";
 import { createReleaseSource, createReleaseTracker, type ReleaseTracker } from "./core/release-fetch.ts";
 import { formatSnapshotStatus, snapshotSessions } from "./core/status-text.ts";
 import type { ReleaseSnapshot, Session } from "./core/release-status.ts";
 import { describe } from "./core/poll.ts";
 import type { Clock, Fetch, Logger } from "./core/types.ts";
 import type { AgentInfo, ReleaseView } from "../shared/rpc.ts";
+
+type PaseoApi = PluginHandlerContext["paseo"];
 
 /** A missing agent record is looked up again after this long (the agent may be new). */
 const MISS_RETRY_MS = 5 * 60 * 1000;
@@ -39,9 +42,12 @@ export interface ReleaseService {
   readonly tracker: ReleaseTracker;
   /** The daemon's server id, once read: local agents are `paseo/<host>/…`. */
   setHost(host: string): void;
+  /** Hands over the daemon API; the first one publishes the cards waiting for it. */
+  attach(paseo: PaseoApi): void;
   /** Fresh title from a lifecycle hook (cheaper than re-reading the record). */
   noteAgent(id: string, entry: AgentDirectoryEntry): void;
   view(): Promise<ReleaseView>;
+  refresh(): Promise<{ refreshed: boolean; view: ReleaseView }>;
   /** The tracker's current snapshot (the agent tool reads it). */
   snapshot(): ReleaseSnapshot | null;
   /** True when the snapshot already ties an agent of this daemon to a release or a queue PR. */
@@ -50,11 +56,31 @@ export interface ReleaseService {
   readonly statusTool: AgentToolDefinition;
 }
 
+function fileStore(path: string): CardStore {
+  return {
+    async load() {
+      const raw = await readFile(path, "utf8").catch(() => null);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw) as unknown;
+      return parsed && typeof parsed === "object" ? (parsed as Record<string, string>) : {};
+    },
+    async save(fingerprints) {
+      await mkdir(join(path, ".."), { recursive: true });
+      const tmp = `${path}.${process.pid}.tmp`;
+      await writeFile(tmp, `${JSON.stringify(fingerprints)}\n`, "utf8");
+      await rename(tmp, path);
+    },
+  };
+}
+
 export function createReleaseService(options: ReleaseServiceOptions): ReleaseService {
   const { log, clock } = options;
   let host: string | null = null;
+  let paseo: PaseoApi | null = null;
+  let publisher: CardPublisher | null = null;
   const directory = new Map<string, { entry: AgentDirectoryEntry | null; at: number }>();
   const sessions = new Map<string, { agentId: string | null; at: number }>();
+  const store = fileStore(join(options.stateDir, "release-cards.json"));
 
   async function lookup(id: string): Promise<AgentDirectoryEntry | null> {
     const known = directory.get(id);
@@ -82,11 +108,9 @@ export function createReleaseService(options: ReleaseServiceOptions): ReleaseSer
     return agentId;
   }
 
-  /** The local agent behind a snapshot session: itself on this host, or the Paseo agent running it. */
-  async function localAgentOf(session: Session): Promise<string | null> {
-    if (session.harness === "paseo") return host && session.host === host ? session.id : null;
-    return resolve(session).catch(() => null);
-  }
+  const append: CardAppend = async (agentId, item) => {
+    await paseo!.agents.ref(agentId).timeline.append(item);
+  };
 
   const snapshotPath = join(options.stateDir, "snapshot.json");
 
@@ -105,10 +129,10 @@ export function createReleaseService(options: ReleaseServiceOptions): ReleaseSer
   /** The local agent a notice opens on tap: the release pusher, or a PR's author session. */
   async function noticeAgent(notice: ReleaseNotice): Promise<string | null> {
     if (notice.kind === "release") {
-      return notice.release.pusher ? localAgentOf(notice.release.pusher) : null;
+      return notice.release.pusher ? pusherAgent(notice.release.pusher, "paseo", host ?? "", resolve) : null;
     }
     for (const session of notice.pr.sessions ?? []) {
-      const agentId = await localAgentOf(session);
+      const agentId = await pusherAgent(session, "paseo", host ?? "", resolve);
       if (agentId) return agentId;
     }
     return null;
@@ -124,7 +148,8 @@ export function createReleaseService(options: ReleaseServiceOptions): ReleaseSer
         title,
         body,
         key: noticeKey(notice),
-        ...(agentId ? { open: { type: "agent" as const, agentId } } : {}),
+        // "releases" is RELEASES_SCREEN (client/navigate.ts); the server bundle cannot import client/.
+        open: agentId ? { type: "agent", agentId } : { type: "screen", screenId: "releases" },
       };
       try {
         const result = await notifications.send(input);
@@ -138,7 +163,13 @@ export function createReleaseService(options: ReleaseServiceOptions): ReleaseSer
 
   async function publish(snapshot: ReleaseSnapshot | null, previous: ReleaseSnapshot | null = null): Promise<void> {
     void saveSnapshot(snapshot);
-    if (!snapshot) return;
+    if (!snapshot || !publisher) return;
+    try {
+      const count = await publisher.publish(snapshot, paseo ? append : null);
+      if (count) log.info(`release: ${count} cartão(ões) na timeline`);
+    } catch (error) {
+      log.warn(`cartões: ${describe(error)}`);
+    }
     await notifyNotices(snapshot, previous).catch((error) => log.warn(`notificações: ${describe(error)}`));
   }
 
@@ -199,6 +230,20 @@ export function createReleaseService(options: ReleaseServiceOptions): ReleaseSer
     tracker,
     setHost(next) {
       host = next;
+      publisher = createCardPublisher({
+        harness: "paseo",
+        host: next,
+        store,
+        log,
+        now: () => clock.now(),
+        title: async (id) => (await lookup(id))?.title ?? null,
+        resolve,
+      });
+      void publish(tracker.current());
+    },
+    attach(next) {
+      if (paseo) return;
+      paseo = next;
       void publish(tracker.current());
     },
     noteAgent(id, entry) {
@@ -216,5 +261,9 @@ export function createReleaseService(options: ReleaseServiceOptions): ReleaseSer
       return false;
     },
     statusTool,
+    async refresh() {
+      const refreshed = await tracker.refresh();
+      return { refreshed, view: await view() };
+    },
   };
 }
