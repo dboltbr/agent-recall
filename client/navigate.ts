@@ -1,6 +1,6 @@
-// Opening a Paseo agent from the release surfaces. Only screens and panels get
-// `navigation.openAgent`; popovers and timeline cards hop through the Releases screen with
-// `?open=<agent>&nonce=<ms>`, and the screen opens the agent once per nonce.
+// Opening a Paseo agent from the pill popovers. Only screens get `navigation.openAgent`;
+// button popovers have none, so they hop through the (invisible) hop screen with
+// `?open=<agent>&nonce=<ms>`, and it opens the agent once per nonce.
 import type { PluginOpenScreenInput } from "@getpaseo/plugin/client";
 import type { PullRequestStatus } from "../shared/queue-status.ts";
 import { watchSessionLabel, watchSessions } from "../shared/release-copy.ts";
@@ -193,17 +193,3 @@ export function takeHop(params: Readonly<Record<string, string>>, now = Date.now
   return serverId ? { agentId, serverId } : { agentId };
 }
 
-let clientOpenScreen: OpenScreen | null = null;
-
-/** The client's `openScreen`, for the timeline card (its props carry no navigation). */
-export function setClientOpenScreen(openScreen: OpenScreen): () => void {
-  clientOpenScreen = openScreen;
-  return () => {
-    if (clientOpenScreen === openScreen) clientOpenScreen = null;
-  };
-}
-
-export function clientHop(): OpenAgent | null {
-  const openScreen = clientOpenScreen;
-  return openScreen ? (target) => hopToAgent(openScreen, target) : null;
-}

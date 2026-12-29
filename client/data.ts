@@ -6,7 +6,7 @@
 import type { PluginCommandCapabilities } from "@getpaseo/plugin/client";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { hasActiveQueueWork } from "../shared/queue-status.ts";
-import { releaseRefresh, releaseSnapshot, type ReleaseView } from "../shared/rpc.ts";
+import { releaseSnapshot, type ReleaseView } from "../shared/rpc.ts";
 import { isActive } from "../shared/release-status.ts";
 
 /** A daemon RPC that does not answer in this long is reported as failed. */
@@ -20,15 +20,13 @@ export interface ReleaseState {
   readonly error: string | null;
   /** First read still in flight. */
   readonly loading: boolean;
-  /** "Atualizar" in flight. */
-  readonly refreshing: boolean;
   /** When the client last got an answer from the daemon. */
   readonly receivedAt: number | null;
 }
 
 type Rpc = PluginCommandCapabilities["rpc"];
 
-const INITIAL: ReleaseState = { view: null, error: null, loading: true, refreshing: false, receivedAt: null };
+const INITIAL: ReleaseState = { view: null, error: null, loading: true, receivedAt: null };
 
 let state: ReleaseState = INITIAL;
 let rpc: Rpc | null = null;
@@ -101,22 +99,6 @@ export function startReleaseStore(next: Rpc): () => void {
     timer = null;
     listeners.clear();
   };
-}
-
-/** "Atualizar": asks the daemon to re-read GitHub now (throttled there), then shows the result. */
-export async function refreshReleases(): Promise<{ ok: boolean; error: string | null }> {
-  if (!rpc) return { ok: false, error: "Plugin descarregado." };
-  set({ refreshing: true });
-  try {
-    const result = await withTimeout(rpc(releaseRefresh, {}));
-    set({ view: result.view, error: null, loading: false, refreshing: false, receivedAt: Date.now() });
-    schedule();
-    return { ok: true, error: null };
-  } catch (error) {
-    const message = `Não foi possível atualizar: ${describe(error)}`;
-    set({ refreshing: false, error: message });
-    return { ok: false, error: message };
-  }
 }
 
 /** Retry after a failed read (error states). */

@@ -30,8 +30,3 @@ export const releaseSnapshot = defineRpc({
   output: ReleaseViewSchema,
 });
 
-export const releaseRefresh = defineRpc({
-  name: "release.refresh",
-  input: z.object({}),
-  output: z.object({ refreshed: z.boolean(), view: ReleaseViewSchema }),
-});

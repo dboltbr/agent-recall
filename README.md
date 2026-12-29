@@ -227,20 +227,11 @@ O daemon lê os runs do workflow `release` do `dboltbr/dbolt` (job, runner, fila
 O modelo fica em `core/release-status.ts`, a cópia em pt-BR em `core/release-copy.ts`.
 
 - **Pílula do composer** (`release-172 · imagens 3/9`): só nos agentes com commit na release em
-  andamento ou na última. O popover mostra as etapas com duração, as imagens, a fila de runners e
-  os links ver run / ver commit / abrir Releases.
-- **Rodapé da sidebar**: a release em andamento, ou o último veredito por 2 h, com a barra de cinco
-  etapas. Sem nada recente, a linha "Releases" abre a tela.
-- **Card na timeline** do agente que fez o push (`core/release-cards.ts`): reanexado com o mesmo
-  id enquanto o run anda; variantes de falha (job + ver log) e de reversão (sinais do vigia).
-  Terminado, recolhe numa linha (falha em vermelho, reversão em amarelo) que abre o card ao
-  tocar. Cancelados e sem publicação seguidos do mesmo agente viram uma linha só no card mais
-  novo ("4 lançamentos cancelados #246–#249"); os cards mais velhos da sequência somem.
-- **Tela Releases** (rodapé, popovers, Command Center "Abrir Releases"): run em andamento com as
-  faixas das imagens, fila de runners, reversões do vigia e tabela de vereditos.
+  andamento ou na última — é a única superfície de status no Paseo. O popover mostra as etapas
+  com duração, as imagens, a fila de runners e os links ver run / ver commit.
 
 Não há push do daemon para o app: o cliente lê o snapshot em cache do daemon pelas RPCs
-`release.snapshot` / `release.refresh` (`shared/rpc.ts`) a cada 15 s com run em andamento e 60 s
+`release.snapshot` (`shared/rpc.ts`) a cada 15 s com run em andamento e 60 s
 parado. O GitHub só é chamado pelo daemon.
 
 ## Instalação
