@@ -24,7 +24,7 @@ import {
   selectFooterRow,
   type FooterRowModel,
 } from "./footer-model.ts";
-import { Badge, MONO, PressText, SegBar, Tint, toneColor } from "./kit.tsx";
+import { Badge, MONO, PopoverFrame, PressText, SegBar, Tint, toneColor } from "./kit.tsx";
 import { hopToAgent, RELEASES_SCREEN, type AgentTarget } from "./navigate.ts";
 import { QueueBody } from "./queue-popover.tsx";
 import { Spin } from "./release-parts.tsx";
@@ -308,8 +308,43 @@ function FooterOverviewPopover({ theme, close, openScreen }: PluginPopoverProps)
   const hiddenQueueCount = overview.queuePrs.length - visibleQueue.length;
   const empty = overview.liveReleases.length === 0 && overview.queuePrs.length === 0 && !overview.latestFinished;
 
+  // Pinned above the scroll body: the drilldown back row, or the overview column header.
+  const header = target ? (
+    <DrilldownHeader
+      theme={theme}
+      badge={target.kind === "release" ? releaseBadge(target.release) : prStageBadge(target.pr)}
+      onBack={() => setSelectedKey(null)}
+    />
+  ) : !loading && view?.snapshot && !empty ? (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        paddingBottom: 8,
+        borderBottomWidth: 1,
+        borderBottomColor: theme.colors.border,
+      }}
+    >
+      <Text
+        numberOfLines={1}
+        style={{
+          color: theme.colors.foregroundMuted,
+          fontSize: 11,
+          fontWeight: "600",
+          letterSpacing: 0.5,
+          flex: 1,
+          minWidth: 0,
+        }}
+      >
+        {`PIPELINE · ${repository}`}
+      </Text>
+      <PressText theme={theme} label="Releases" icon="ArrowUpRight" onPress={openReleases} muted />
+    </View>
+  ) : null;
+
   return (
-    <View style={{ padding: 12, width: 410, maxWidth: "100%" }}>
+    <PopoverFrame header={header} scrollKey={selectedKey ?? "overview"}>
       {loading && !view ? (
         <Loading />
       ) : !view || !view.snapshot ? (
@@ -321,11 +356,6 @@ function FooterOverviewPopover({ theme, close, openScreen }: PluginPopoverProps)
         </View>
       ) : target ? (
         <>
-          <DrilldownHeader
-            theme={theme}
-            badge={target.kind === "release" ? releaseBadge(target.release) : prStageBadge(target.pr)}
-            onBack={() => setSelectedKey(null)}
-          />
           {target.kind === "release" ? (
             <ReleaseBody
               theme={theme}
@@ -356,32 +386,6 @@ function FooterOverviewPopover({ theme, close, openScreen }: PluginPopoverProps)
         </View>
       ) : (
         <View style={{ minWidth: 0 }}>
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 8,
-              paddingBottom: 8,
-              borderBottomWidth: 1,
-              borderBottomColor: theme.colors.border,
-            }}
-          >
-            <Text
-              numberOfLines={1}
-              style={{
-                color: theme.colors.foregroundMuted,
-                fontSize: 11,
-                fontWeight: "600",
-                letterSpacing: 0.5,
-                flex: 1,
-                minWidth: 0,
-              }}
-            >
-              {`PIPELINE · ${repository}`}
-            </Text>
-            <PressText theme={theme} label="Releases" icon="ArrowUpRight" onPress={openReleases} muted />
-          </View>
-
           {overview.liveReleases.length > 0 ? (
             <>
               <OverviewSectionLabel theme={theme} label="Produção" />
@@ -443,7 +447,7 @@ function FooterOverviewPopover({ theme, close, openScreen }: PluginPopoverProps)
           {error ? <Text style={{ color: theme.colors.statusWarning, fontSize: 11.5, marginTop: 8 }}>{error}</Text> : null}
         </View>
       )}
-    </View>
+    </PopoverFrame>
   );
 }
 

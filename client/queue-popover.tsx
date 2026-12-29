@@ -16,7 +16,7 @@ import { branchMatchesTitle } from "../shared/release-copy.ts";
 import { formatDuration } from "../shared/release-status.ts";
 import type { ReleaseView } from "../shared/rpc.ts";
 import { retryReleases, useNow, useReleaseState } from "./data.ts";
-import { Badge, LinkText, MONO, PressText, Sha, toneColor } from "./kit.tsx";
+import { Badge, LinkText, MONO, PopoverFrame, PressText, Sha, toneColor } from "./kit.tsx";
 import { useReachableHosts } from "./hosts.ts";
 import { prAgentInfo, type OpenAgent } from "./navigate.ts";
 import { QueueLine, SectionLabel, Spin } from "./release-parts.tsx";
@@ -333,7 +333,7 @@ export function QueuePopover({
   const { view, error, loading } = useReleaseState();
   const pr = view?.snapshot ? pick(view) : null;
   return (
-    <View style={{ padding: 12, width: 390, maxWidth: "100%" }}>
+    <PopoverFrame width={390} scrollKey={pr ? `${pr.number}:${pr.headSha}` : "none"}>
       {loading && !view ? (
         <Loading />
       ) : !view || !view.snapshot ? (
@@ -354,6 +354,6 @@ export function QueuePopover({
           {error ? <Text style={{ color: theme.colors.statusWarning, fontSize: 11.5, marginTop: 8 }}>{error}</Text> : null}
         </>
       )}
-    </View>
+    </PopoverFrame>
   );
 }

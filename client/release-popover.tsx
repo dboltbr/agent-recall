@@ -1,7 +1,8 @@
 // The popover of the composer pill and of the sidebar footer row (mocks p1b and p3): header,
 // commit, pusher, the step list, the runner queue while a run is in flight, the verdict banner
 // once it ended, and the links. Both read the client store; neither calls the daemon itself.
-// Paseo's popover owns scrolling and padding: the content sizes itself, no inner ScrollView.
+// Paseo's popover is a bounded canvas with no host scroll wrapper: PopoverFrame (kit.tsx) owns
+// the ScrollView, with the back-to-picked-release row pinned above it.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Loading } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
@@ -10,7 +11,7 @@ import { runnerAlert, verdictBanner, verdictMark, watchUrl } from "../shared/rel
 import { isActive, queueSummary, releaseLabel, waitingFor, type Release } from "../shared/release-status.ts";
 import type { ReleaseView } from "../shared/rpc.ts";
 import { agentTitle, retryReleases, useNow, useReleaseState } from "./data.ts";
-import { Banner, LinkText, PressText } from "./kit.tsx";
+import { Banner, LinkText, PopoverFrame, PressText } from "./kit.tsx";
 import { useReachableHosts } from "./hosts.ts";
 import { agentTarget, incidentLinks, localAgent, type OpenAgent } from "./navigate.ts";
 import { CommitLine, OtherReleases, PusherLine, QueueLine, ReleaseHeader, SectionLabel, Signals, StepList } from "./release-parts.tsx";
@@ -116,8 +117,14 @@ export function ReleasePopover({
   const picked = view?.snapshot ? pick(view) : null;
   const focused = focus === null ? null : (view?.snapshot?.releases.find((release) => release.runId === focus) ?? null);
   const release = focused ?? picked;
+  const backRow =
+    focused && picked && focused.runId !== picked.runId ? (
+      <View style={{ marginBottom: 6 }}>
+        <PressText theme={theme} label={`← voltar para ${releaseLabel(picked)}`} onPress={() => setFocus(null)} muted />
+      </View>
+    ) : null;
   return (
-    <View style={{ padding: 12, width: 410, maxWidth: "100%" }}>
+    <PopoverFrame header={backRow} scrollKey={release ? String(release.runId) : "none"}>
       {loading && !view ? (
         <Loading />
       ) : !view || !view.snapshot ? (
@@ -134,11 +141,6 @@ export function ReleasePopover({
         </View>
       ) : (
         <>
-          {focused && picked && focused.runId !== picked.runId ? (
-            <View style={{ marginBottom: 6 }}>
-              <PressText theme={theme} label={`← voltar para ${releaseLabel(picked)}`} onPress={() => setFocus(null)} muted />
-            </View>
-          ) : null}
           <ReleaseBody
             theme={theme}
             view={view}
@@ -150,6 +152,6 @@ export function ReleasePopover({
           {error ? <Text style={{ color: theme.colors.statusWarning, fontSize: 11.5, marginTop: 8 }}>{error}</Text> : null}
         </>
       )}
-    </View>
+    </PopoverFrame>
   );
 }

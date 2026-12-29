@@ -1,7 +1,7 @@
 // Small React Native pieces shared by the release surfaces. Colors come only from `theme.colors`;
 // tinted backgrounds are a theme color under opacity (no color parsing, no color-mix).
 import type { PluginTheme } from "@getpaseo/plugin";
-import { ExternalLink, Icon } from "@getpaseo/plugin/client/ui";
+import { ExternalLink, Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import type { ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 import { prStageBadge, type PullRequestStatus } from "../shared/queue-status.ts";
@@ -9,6 +9,33 @@ import { releaseBadge, verdictMark, type Tone } from "../shared/release-copy.ts"
 import { isActive, type Release, type Step } from "../shared/release-status.ts";
 
 export const MONO = Platform.select({ ios: "Menlo", android: "monospace", default: "ui-monospace, SFMono-Regular, Menlo, monospace" });
+
+/**
+ * Frame of a plugin popover. Paseo hands popovers a raw bounded canvas (maxHeight 440 on wide
+ * layouts, a bottom sheet capped at 80% height on compact ones) with no host scroll wrapper, so
+ * the body must scroll itself: `header` stays pinned and `children` scroll under it. `scrollKey`
+ * changes remount the scroller, so a drilldown or a focus switch starts at the top.
+ */
+export function PopoverFrame({
+  width = 410,
+  header = null,
+  scrollKey,
+  children,
+}: {
+  width?: number;
+  header?: ReactNode;
+  scrollKey?: string;
+  children: ReactNode;
+}) {
+  return (
+    <View style={{ flex: 1, minHeight: 0, padding: 12, width, maxWidth: "100%" }}>
+      {header}
+      <ScrollView key={scrollKey} style={{ flex: 1, minHeight: 0 }}>
+        {children}
+      </ScrollView>
+    </View>
+  );
+}
 
 export function toneColor(theme: PluginTheme, tone: Tone): string {
   switch (tone) {
