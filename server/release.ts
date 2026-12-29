@@ -3,11 +3,13 @@
 // only exists inside handler and hook calls, so the plugin entry hands it over with `attach`.
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { PluginHandlerContext, PluginNotificationSendInput, PluginNotifications } from "@getpaseo/plugin/server";
+import { defineAgentTool, type AgentToolDefinition, type PluginHandlerContext, type PluginNotificationSendInput, type PluginNotifications } from "@getpaseo/plugin/server";
+import { z } from "zod";
 import { readHandoffs } from "./core/host.ts";
 import { noticeKey, noticeText, releaseNotices, type ReleaseNotice } from "./core/notifications.ts";
 import { createCardPublisher, pusherAgent, type CardAppend, type CardPublisher, type CardStore } from "./core/release-cards.ts";
 import { createReleaseSource, createReleaseTracker, type ReleaseTracker } from "./core/release-fetch.ts";
+import { formatSnapshotStatus, searchStatusItems, type StatusSearchItem } from "./core/status-text.ts";
 import type { ReleaseSnapshot, Session } from "./core/release-status.ts";
 import { describe } from "./core/poll.ts";
 import type { Clock, Fetch, Logger } from "./core/types.ts";
@@ -46,6 +48,12 @@ export interface ReleaseService {
   noteAgent(id: string, entry: AgentDirectoryEntry): void;
   view(): Promise<ReleaseView>;
   refresh(): Promise<{ refreshed: boolean; view: ReleaseView }>;
+  /** The tracker's current snapshot (the agent tool and attachment search read it). */
+  snapshot(): ReleaseSnapshot | null;
+  /** Attachment-source search over the current snapshot. */
+  searchStatus(query: string): { items: StatusSearchItem[] };
+  /** The `release_status` agent tool, attached by `agent.open.before` when the provider takes tools. */
+  readonly statusTool: AgentToolDefinition;
 }
 
 function fileStore(path: string): CardStore {
@@ -173,6 +181,20 @@ export function createReleaseService(options: ReleaseServiceOptions): ReleaseSer
   });
   const tracker = createReleaseTracker({ source, clock, log, onSnapshot: (next, previous) => publish(next, previous) });
 
+  const statusTool = defineAgentTool({
+    name: "release_status",
+    title: "Status da release/fila",
+    description:
+      "Lê o snapshot atual das releases do dboltbr/dbolt e da fila de merge do Mergify (o mesmo que a tela Releases do Paseo mostra). Sem argumentos, o panorama: releases ativas, fila e último veredito. Com prNumber ou releaseNumber, o detalhe daquele item.",
+    input: z.object({
+      prNumber: z.number().int().positive().optional().describe("PR aberta na fila/CI, ex. 5298"),
+      releaseNumber: z.number().int().positive().optional().describe("Release pelo número, ex. 768"),
+    }),
+    execute: ({ prNumber, releaseNumber }) => ({
+      text: formatSnapshotStatus(tracker.current(), { prNumber, releaseNumber }, clock.now()),
+    }),
+  });
+
   async function view(): Promise<ReleaseView> {
     const snapshot = tracker.current();
     const ids = new Map<string, string | null>();
@@ -228,6 +250,9 @@ export function createReleaseService(options: ReleaseServiceOptions): ReleaseSer
       directory.set(id, { entry, at: clock.now().getTime() });
     },
     view,
+    snapshot: () => tracker.current(),
+    searchStatus: (query) => ({ items: [...searchStatusItems(tracker.current(), query, clock.now())] }),
+    statusTool,
     async refresh() {
       const refreshed = await tracker.refresh();
       return { refreshed, view: await view() };

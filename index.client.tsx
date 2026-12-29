@@ -10,6 +10,7 @@ import { ReleasesScreen } from "./client/screen.tsx";
 import { ReleaseTimelineCard } from "./client/timeline-card.tsx";
 import { WorkspacePipelineBadge } from "./client/workspace-badge.tsx";
 import { RELEASE_CARD_KIND, RELEASE_CARD_VERSION, ReleaseCardSchema } from "./shared/release-cards.ts";
+import { releaseStatusAttachmentSource } from "./shared/status-source.ts";
 
 export default function contribute(client: PluginClientContext) {
   const stopStore = startReleaseStore((contract, input) => client.rpc(contract, input));
@@ -35,6 +36,10 @@ export default function contribute(client: PluginClientContext) {
     startReleasePills(client),
     startWorkspaceHeaderButtons(client),
   ];
+  // "@" in the composer attaches a PR/release status snapshot to the prompt.
+  if (client.addAttachmentSource) {
+    cleanups.push(client.addAttachmentSource(releaseStatusAttachmentSource));
+  }
   // Paseo >= 0.20.3 pins a chat footer card at the bottom of the pushing agent's chat.
   if (client.addChatFooterItem) {
     cleanups.push(client.addChatFooterItem({ id: "release-status", Component: ReleaseChatFooter }));
