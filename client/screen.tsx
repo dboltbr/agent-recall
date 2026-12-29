@@ -40,7 +40,7 @@ import type { ReleaseView } from "../shared/rpc.ts";
 import { refreshReleases, retryReleases, useNow, useReleaseState } from "./data.ts";
 import { Badge, LinkText, MONO, PressText, Sha, Tint, toneColor } from "./kit.tsx";
 import { useReachableHosts } from "./hosts.ts";
-import { agentTarget, prAgentInfo, takeHop, watchLinks, type OpenAgent } from "./navigate.ts";
+import { agentTarget, incidentLinks, prAgentInfo, takeHop, watchLinks, type OpenAgent } from "./navigate.ts";
 import { CommitLine, LiveWatch, Pipe, PusherLine, QueueLine, ReleaseHeader, RunnerQueue, SectionLabel, Signals, Spin } from "./release-parts.tsx";
 import { pusherTitle, VerdictBanner } from "./release-popover.tsx";
 
@@ -183,7 +183,8 @@ function RunPanel({
   const hosts = useReachableHosts();
   const pusherTarget = release.pusher ? agentTarget(view, release.pusher, hosts) : null;
   const watch = watchLinks(view, release, hosts);
-  const embed = watch[0] ?? null;
+  // The embedded conversation is the vigia's (an incident session), not the pusher's own chat.
+  const embed = incidentLinks(view, release, hosts)[0] ?? watch[0] ?? null;
   const [showChat, setShowChat] = useState(false);
   return (
     <Panel theme={theme}>

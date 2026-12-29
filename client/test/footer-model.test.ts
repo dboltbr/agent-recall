@@ -309,4 +309,22 @@ test("footer-model: badge do ícone conta PRs problema e release ruim recente", 
   assert.deepEqual(footerBadge(makeSnapshot([finishedRelease(870, 10, "failure")], queue), NOW), { text: "2", tone: "danger" });
   // Release ruim fora da janela recente (2h) não entra.
   assert.equal(footerBadge(makeSnapshot([finishedRelease(870, 180, "failure")]), NOW), null);
+  // Ejetado velho atrás de release verde recente não rouba o badge (mesma regra da row).
+  const staleQueue = buildMergeQueue({
+    pulls: [
+      {
+        number: 910,
+        title: "fix: stale dequeued",
+        html_url: "https://gh/pr/910",
+        draft: false,
+        created_at: minutesAgo(120),
+        updated_at: minutesAgo(60),
+        head: { ref: "fix/stale-dequeued", sha: "sha910" },
+        labels: [{ name: "queue" }, { name: "dequeued" }],
+      },
+    ],
+    ciRuns: [],
+    jobsByRunId: new Map(),
+  });
+  assert.equal(footerBadge(makeSnapshot([finishedRelease(868, 15)], staleQueue), NOW), null);
 });
