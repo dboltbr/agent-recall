@@ -1,15 +1,11 @@
-// Sidebar footer row (short, resize-safe pipeline summary) and its clickable overview popover:
-// - Row shows pipeline status at a glance without long truncated branch slugs.
-// - Popover opens to an Overview (Production + Merge Queue + Last Release) where clicking any
-//   item drills into its full ReleaseBody / QueueBody with a "← Voltar ao overview" header.
-import type { PluginIconProps, PluginTheme } from "@getpaseo/plugin";
+import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginPopoverProps, PluginSidebarItemProps } from "@getpaseo/plugin/client";
-import { Icon, Loading, SidebarFooterIcon, SidebarRow } from "@getpaseo/plugin/client/ui";
+import { Icon, Loading, SidebarFooterIcon } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { ciRunDurationMs, isPrCiActive, prStageBadge, type PullRequestStatus } from "../shared/queue-status.ts";
-import { popoverSteps, releaseBadge, verdictMark, watchTone, type Tone } from "../shared/release-copy.ts";
-import { formatShortDuration, isActive, RELEASE_REPOSITORY, releaseDurationMs, type Release } from "../shared/release-status.ts";
+import { popoverSteps, releaseBadge, verdictMark, type Tone } from "../shared/release-copy.ts";
+import { formatShortDuration, RELEASE_REPOSITORY, releaseDurationMs, type Release } from "../shared/release-status.ts";
 import { retryReleases, useNow, useReleaseState } from "./data.ts";
 import {
   buildFooterOverview,
@@ -23,28 +19,14 @@ import {
   releaseShortStage,
   resolveOverviewTarget,
   selectFooterRow,
-  type FooterRowModel,
 } from "./footer-model.ts";
-import { Badge, MONO, PopoverFrame, PressText, SegBar, Tint, toneColor } from "./kit.tsx";
+import { Badge, MONO, PopoverFrame, PressText, SegBar, toneColor } from "./kit.tsx";
 import { hopToAgent, RELEASES_SCREEN, type AgentTarget } from "./navigate.ts";
 import { QueueBody } from "./queue-popover.tsx";
 import { Spin } from "./release-parts.tsx";
 import { ReleaseBody } from "./release-popover.tsx";
 
 const QUEUE_PREVIEW_LIMIT = 6;
-
-function QueueSegBar({ theme, pr }: { theme: PluginTheme; pr: PullRequestStatus }) {
-  const active = isPrCiActive(pr) || pr.stage === "checking";
-  if (!active && pr.total <= 0) return null;
-  const tone = prStageBadge(pr).tone;
-  const fillColor = toneColor(theme, tone);
-  const fraction = pr.total > 0 ? Math.max(0.14, Math.min(1, pr.done / pr.total)) : 0.35;
-  return (
-    <Tint color={theme.colors.foregroundMuted} opacity={0.28} style={{ width: 38, height: 4, borderRadius: 2 }}>
-      <View style={{ width: `${fraction * 100}%`, height: 4, backgroundColor: fillColor }} />
-    </Tint>
-  );
-}
 
 function OverviewSectionLabel({ theme, label, count }: { theme: PluginTheme; label: string; count?: number }) {
   return (
@@ -452,49 +434,9 @@ export function FooterOverviewPopover({ theme, close, openScreen }: PluginPopove
   );
 }
 
-function useRowIcon(theme: PluginTheme, icon: string, tone: Tone | null) {
-  const tinted = tone && tone !== "muted" ? toneColor(theme, tone) : null;
-  return useMemo(() => {
-    if (!tinted) return icon;
-    return function TintedFooterIcon({ size, color }: PluginIconProps) {
-      return <Icon name={icon} size={size} color={tinted ?? color} />;
-    };
-  }, [icon, tinted]);
-}
-
-function renderTrailing(theme: PluginTheme, trailing: FooterRowModel["trailing"]) {
-  if (!trailing) return undefined;
-  if (trailing.kind === "segbar") {
-    return (
-      <SegBar
-        theme={theme}
-        steps={popoverSteps(trailing.release)}
-        watchTone={isActive(trailing.release) ? null : watchTone(trailing.release)}
-      />
-    );
-  }
-  if (trailing.kind === "queuebar") {
-    return <QueueSegBar theme={theme} pr={trailing.pr} />;
-  }
-  const color = trailing.tone === "muted" ? theme.colors.foregroundMuted : toneColor(theme, trailing.tone);
-  return (
-    <Text
-      numberOfLines={1}
-      style={{
-        color,
-        fontSize: 11,
-        fontWeight: trailing.tone === "bad" ? "600" : "500",
-        fontVariant: ["tabular-nums"],
-      }}
-    >
-      {trailing.text}
-    </Text>
-  );
-}
-
 /**
- * Compact footer icon (Paseo >= 0.22.2) beside the release row: same popover, with a badge
- * counting the problems that need attention (dequeued/failed PRs, a recent bad release).
+ * Compact footer icon (Paseo >= 0.22.2): same popover, with a badge counting the problems
+ * that need attention (dequeued/failed PRs, a recent bad release).
  */
 export function ReleaseFooterIcon({ currentScreen, openScreen, openPopover }: PluginSidebarItemProps) {
   const { view } = useReleaseState();
@@ -509,24 +451,6 @@ export function ReleaseFooterIcon({ currentScreen, openScreen, openPopover }: Pl
       active={onScreen}
       badge={badge ?? undefined}
       onPress={row.hasPopover ? () => openPopover(FooterOverviewPopover) : () => openScreen({ screenId: RELEASES_SCREEN })}
-    />
-  );
-}
-
-export function ReleaseFooterItem({ theme, currentScreen, openScreen, openPopover }: PluginSidebarItemProps) {
-  const { view } = useReleaseState();
-  const now = useNow(30_000);
-  const row = selectFooterRow(view?.snapshot, now);
-  const onScreen = currentScreen?.screenId === RELEASES_SCREEN;
-  const icon = useRowIcon(theme, row.icon, row.iconTone);
-
-  return (
-    <SidebarRow
-      icon={icon}
-      label={row.label}
-      active={onScreen}
-      onPress={row.hasPopover ? () => openPopover(FooterOverviewPopover) : () => openScreen({ screenId: RELEASES_SCREEN })}
-      trailing={renderTrailing(theme, row.trailing)}
     />
   );
 }

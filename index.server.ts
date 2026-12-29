@@ -6,19 +6,8 @@ export default function contribute(server: PluginServerContext) {
   const notifications = typeof server.notifications?.send === "function" ? server.notifications : undefined;
   const recall = startPaseoRecall({ notifications });
   const { release } = recall;
-  // The daemon API exists only inside handlers and hooks: the first one hands it to the release
-  // cards, which wait for it.
-  server.handle(releaseSnapshot, (_input, { paseo }) => {
-    release.attach(paseo);
-    return release.view();
-  });
-  server.handle(releaseRefresh, (_input, { paseo }) => {
-    release.attach(paseo);
-    return release.refresh();
-  });
-  // The `release_status` tool rides only linked interactive opens: a session the snapshot ties
-  // to a release/PR (or one labelled in), never every agent on the daemon. Background subagents
-  // and history reads keep their own context clean either way.
+  server.handle(releaseSnapshot, () => release.view());
+  server.handle(releaseRefresh, () => release.refresh());
   const offTool = server.addHook("agent.open.before", async ({ request }) => {
     if (request.background || request.purpose !== "interactive") return;
     if (!request.capabilities.tools) return;
@@ -29,12 +18,10 @@ export default function contribute(server: PluginServerContext) {
     if (!linked) return;
     return { ...request, tools: [...request.tools, release.statusTool] };
   });
-  const offStarted = server.on("agent.turn_started", ({ agent }, { paseo }) => {
-    release.attach(paseo);
+  const offStarted = server.on("agent.turn_started", ({ agent }) => {
     release.noteAgent(agent.id, { title: agent.title, workspaceId: agent.workspaceId });
   });
-  const offEnded = server.on("agent.turn_ended", ({ agent }, { paseo }) => {
-    release.attach(paseo);
+  const offEnded = server.on("agent.turn_ended", ({ agent }) => {
     release.noteAgent(agent.id, { title: agent.title, workspaceId: agent.workspaceId });
   });
   return async () => {

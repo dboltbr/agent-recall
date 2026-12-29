@@ -226,18 +226,14 @@ O daemon lê os runs do workflow `release` do `dboltbr/dbolt` (job, runner, fila
 `gh`, a cada ~30 s com run em andamento e ~5 min parado, com ETag e prazo de 25 s por chamada.
 O modelo fica em `core/release-status.ts`, a cópia em pt-BR em `core/release-copy.ts`.
 
+- **Ícone na sidebar esquerda**: badge com a contagem de problemas (PRs ejetados/falhos, release
+  ruim recente). O clique abre o overview (produção, fila de merge, último release) com drilldown;
+  o link "Releases" abre a tela.
 - **Pílula do composer** (`release-172 · imagens 3/9`): só nos agentes com commit na release em
   andamento ou na última. O popover mostra as etapas com duração, as imagens, a fila de runners e
   os links ver run / ver commit / abrir Releases.
-- **Rodapé da sidebar**: a release em andamento, ou o último veredito por 2 h, com a barra de cinco
-  etapas. Sem nada recente, a linha "Releases" abre a tela.
-- **Card na timeline** do agente que fez o push (`core/release-cards.ts`): reanexado com o mesmo
-  id enquanto o run anda; variantes de falha (job + ver log) e de reversão (sinais do vigia).
-  Terminado, recolhe numa linha (falha em vermelho, reversão em amarelo) que abre o card ao
-  tocar. Cancelados e sem publicação seguidos do mesmo agente viram uma linha só no card mais
-  novo ("4 lançamentos cancelados #246–#249"); os cards mais velhos da sequência somem.
-- **Tela Releases** (rodapé, popovers, Command Center "Abrir Releases"): run em andamento com as
-  faixas das imagens, fila de runners, reversões do vigia e tabela de vereditos.
+- **Tela Releases** (ícone e popovers): run em andamento com as faixas das imagens, fila de
+  runners, reversões do vigia e tabela de vereditos.
 
 Não há push do daemon para o app: o cliente lê o snapshot em cache do daemon pelas RPCs
 `release.snapshot` / `release.refresh` (`shared/rpc.ts`) a cada 15 s com run em andamento e 60 s
