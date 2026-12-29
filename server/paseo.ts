@@ -228,8 +228,13 @@ export interface PaseoRecall {
   stop(): Promise<void>;
 }
 
+export interface PaseoRecallOptions {
+  /** Host push notifications, when the daemon offers them (Paseo >= 0.18). */
+  readonly notifications?: import("@getpaseo/plugin/server").PluginNotifications;
+}
+
 /** Starts the poller (which also ticks the release tracker); returns its stop and the release view. */
-export function startPaseoRecall(): PaseoRecall {
+export function startPaseoRecall(recallOptions: PaseoRecallOptions = {}): PaseoRecall {
   const exec = nodeExec;
   const stateDir = stateDirectory();
   const clock = { now: () => new Date() };
@@ -245,6 +250,7 @@ export function startPaseoRecall(): PaseoRecall {
       return record ? { title: record.title ?? null, workspaceId: record.workspaceId ?? null } : null;
     },
     agentOfSession,
+    notifications: recallOptions.notifications,
   });
   const boot = (async () => {
     const serverId = (await readFile(join(paseoHome(), "server-id"), "utf8")).trim();

@@ -3,7 +3,8 @@ import { startPaseoRecall } from "./server/paseo.ts";
 import { releaseRefresh, releaseSnapshot } from "./shared/rpc.ts";
 
 export default function contribute(server: PluginServerContext) {
-  const recall = startPaseoRecall();
+  const notifications = typeof server.notifications?.send === "function" ? server.notifications : undefined;
+  const recall = startPaseoRecall({ notifications });
   const { release } = recall;
   // The daemon API exists only inside handlers and hooks: the first one hands it to the release
   // cards, which wait for it.

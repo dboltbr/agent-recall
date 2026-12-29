@@ -3,9 +3,10 @@
 // only exists inside handler and hook calls, so the plugin entry hands it over with `attach`.
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+import type { PluginHandlerContext, PluginNotificationSendInput, PluginNotifications } from "@getpaseo/plugin/server";
 import { readHandoffs } from "./core/host.ts";
-import { createCardPublisher, type CardAppend, type CardPublisher, type CardStore } from "./core/release-cards.ts";
+import { noticeKey, noticeText, releaseNotices, type ReleaseNotice } from "./core/notifications.ts";
+import { createCardPublisher, pusherAgent, type CardAppend, type CardPublisher, type CardStore } from "./core/release-cards.ts";
 import { createReleaseSource, createReleaseTracker, type ReleaseTracker } from "./core/release-fetch.ts";
 import type { ReleaseSnapshot, Session } from "./core/release-status.ts";
 import { describe } from "./core/poll.ts";
@@ -31,6 +32,8 @@ export interface ReleaseServiceOptions {
   readonly agent: (id: string) => Promise<AgentDirectoryEntry | null>;
   /** The id of the agent of this daemon running the OpenCode session `sessionId`, or null. */
   readonly agentOfSession: (sessionId: string) => Promise<string | null>;
+  /** Host push notifications (absent on daemons without them): bad releases and dequeued PRs. */
+  readonly notifications?: PluginNotifications;
 }
 
 export interface ReleaseService {
@@ -115,7 +118,42 @@ export function createReleaseService(options: ReleaseServiceOptions): ReleaseSer
     }
   }
 
-  async function publish(snapshot: ReleaseSnapshot | null): Promise<void> {
+  /** The local agent a notice opens on tap: the release pusher, or a PR's author session. */
+  async function noticeAgent(notice: ReleaseNotice): Promise<string | null> {
+    if (notice.kind === "release") {
+      return notice.release.pusher ? pusherAgent(notice.release.pusher, "paseo", host ?? "", resolve) : null;
+    }
+    for (const session of notice.pr.sessions ?? []) {
+      const agentId = await pusherAgent(session, "paseo", host ?? "", resolve);
+      if (agentId) return agentId;
+    }
+    return null;
+  }
+
+  async function notifyNotices(snapshot: ReleaseSnapshot, previous: ReleaseSnapshot | null): Promise<void> {
+    const notifications = options.notifications;
+    if (!notifications) return;
+    for (const notice of releaseNotices(previous, snapshot)) {
+      const agentId = await noticeAgent(notice).catch(() => null);
+      const { title, body } = noticeText(notice);
+      const input: PluginNotificationSendInput = {
+        title,
+        body,
+        key: noticeKey(notice),
+        // "releases" is RELEASES_SCREEN (client/navigate.ts); the server bundle cannot import client/.
+        open: agentId ? { type: "agent", agentId } : { type: "screen", screenId: "releases" },
+      };
+      try {
+        const result = await notifications.send(input);
+        if (result.status === "sent") log.info(`notificação: ${title}`);
+        else if (result.status !== "suppressed") log.warn(`notificação ${title}: ${result.status}`);
+      } catch (error) {
+        log.warn(`notificação ${title}: ${describe(error)}`);
+      }
+    }
+  }
+
+  async function publish(snapshot: ReleaseSnapshot | null, previous: ReleaseSnapshot | null = null): Promise<void> {
     void saveSnapshot(snapshot);
     if (!snapshot || !publisher) return;
     try {
@@ -124,6 +162,7 @@ export function createReleaseService(options: ReleaseServiceOptions): ReleaseSer
     } catch (error) {
       log.warn(`cartões: ${describe(error)}`);
     }
+    await notifyNotices(snapshot, previous).catch((error) => log.warn(`notificações: ${describe(error)}`));
   }
 
   const source = createReleaseSource({
@@ -132,7 +171,7 @@ export function createReleaseService(options: ReleaseServiceOptions): ReleaseSer
     log,
     handoffs: (release) => readHandoffs(options.stateDir, release),
   });
-  const tracker = createReleaseTracker({ source, clock, log, onSnapshot: (next) => publish(next) });
+  const tracker = createReleaseTracker({ source, clock, log, onSnapshot: (next, previous) => publish(next, previous) });
 
   async function view(): Promise<ReleaseView> {
     const snapshot = tracker.current();
