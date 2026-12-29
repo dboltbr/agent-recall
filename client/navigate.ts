@@ -193,3 +193,18 @@ export function takeHop(params: Readonly<Record<string, string>>, now = Date.now
   return serverId ? { agentId, serverId } : { agentId };
 }
 
+let clientOpenScreen: OpenScreen | null = null;
+
+/** The client's `openScreen`, for the historical timeline cards (their props carry no navigation). */
+export function setClientOpenScreen(openScreen: OpenScreen): () => void {
+  clientOpenScreen = openScreen;
+  return () => {
+    if (clientOpenScreen === openScreen) clientOpenScreen = null;
+  };
+}
+
+export function clientHop(): OpenAgent | null {
+  const openScreen = clientOpenScreen;
+  return openScreen ? (target) => hopToAgent(openScreen, target) : null;
+}
+
