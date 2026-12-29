@@ -1,7 +1,6 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { startPaseoRecall } from "./server/paseo.ts";
 import { releaseRefresh, releaseSnapshot } from "./shared/rpc.ts";
-import { searchReleaseStatus } from "./shared/status-source.ts";
 
 export default function contribute(server: PluginServerContext) {
   const notifications = typeof server.notifications?.send === "function" ? server.notifications : undefined;
@@ -17,16 +16,17 @@ export default function contribute(server: PluginServerContext) {
     release.attach(paseo);
     return release.refresh();
   });
-  server.handle(searchReleaseStatus, (input, { paseo }) => {
-    release.attach(paseo);
-    return release.searchStatus(input.query);
-  });
-  // The `release_status` tool rides every interactive open the provider can deliver tools to
-  // (background subagents and history reads keep their own context clean).
+  // The `release_status` tool rides only linked interactive opens: a session the snapshot ties
+  // to a release/PR (or one labelled in), never every agent on the daemon. Background subagents
+  // and history reads keep their own context clean either way.
   const offTool = server.addHook("agent.open.before", async ({ request }) => {
     if (request.background || request.purpose !== "interactive") return;
     if (!request.capabilities.tools) return;
     if (request.capabilities.disabledTools.includes("release_status")) return;
+    const linked =
+      request.labels["agent-recall/release-status"] === "true" ||
+      (await release.statusRelevant(request.agentId).catch(() => false));
+    if (!linked) return;
     return { ...request, tools: [...request.tools, release.statusTool] };
   });
   const offStarted = server.on("agent.turn_started", ({ agent }, { paseo }) => {

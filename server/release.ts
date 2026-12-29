@@ -9,7 +9,7 @@ import { readHandoffs } from "./core/host.ts";
 import { noticeKey, noticeText, releaseNotices, type ReleaseNotice } from "./core/notifications.ts";
 import { createCardPublisher, pusherAgent, type CardAppend, type CardPublisher, type CardStore } from "./core/release-cards.ts";
 import { createReleaseSource, createReleaseTracker, type ReleaseTracker } from "./core/release-fetch.ts";
-import { formatSnapshotStatus, searchStatusItems, type StatusSearchItem } from "./core/status-text.ts";
+import { formatSnapshotStatus, snapshotSessions } from "./core/status-text.ts";
 import type { ReleaseSnapshot, Session } from "./core/release-status.ts";
 import { describe } from "./core/poll.ts";
 import type { Clock, Fetch, Logger } from "./core/types.ts";
@@ -48,11 +48,11 @@ export interface ReleaseService {
   noteAgent(id: string, entry: AgentDirectoryEntry): void;
   view(): Promise<ReleaseView>;
   refresh(): Promise<{ refreshed: boolean; view: ReleaseView }>;
-  /** The tracker's current snapshot (the agent tool and attachment search read it). */
+  /** The tracker's current snapshot (the agent tool reads it). */
   snapshot(): ReleaseSnapshot | null;
-  /** Attachment-source search over the current snapshot. */
-  searchStatus(query: string): { items: StatusSearchItem[] };
-  /** The `release_status` agent tool, attached by `agent.open.before` when the provider takes tools. */
+  /** True when the snapshot already ties an agent of this daemon to a release or a queue PR. */
+  statusRelevant(agentId: string): Promise<boolean>;
+  /** The `release_status` agent tool, attached by `agent.open.before` to linked sessions only. */
   readonly statusTool: AgentToolDefinition;
 }
 
@@ -185,7 +185,7 @@ export function createReleaseService(options: ReleaseServiceOptions): ReleaseSer
     name: "release_status",
     title: "Status da release/fila",
     description:
-      "Lê o snapshot atual das releases do dboltbr/dbolt e da fila de merge do Mergify (o mesmo que a tela Releases do Paseo mostra). Sem argumentos, o panorama: releases ativas, fila e último veredito. Com prNumber ou releaseNumber, o detalhe daquele item.",
+      "Status das releases do dboltbr/dbolt e da fila de merge (snapshot atual). prNumber/releaseNumber opcionais para detalhe; sem argumentos, panorama.",
     input: z.object({
       prNumber: z.number().int().positive().optional().describe("PR aberta na fila/CI, ex. 5298"),
       releaseNumber: z.number().int().positive().optional().describe("Release pelo número, ex. 768"),
@@ -251,7 +251,15 @@ export function createReleaseService(options: ReleaseServiceOptions): ReleaseSer
     },
     view,
     snapshot: () => tracker.current(),
-    searchStatus: (query) => ({ items: [...searchStatusItems(tracker.current(), query, clock.now())] }),
+    async statusRelevant(agentId) {
+      const snapshot = tracker.current();
+      if (!snapshot) return false;
+      for (const session of snapshotSessions(snapshot)) {
+        if (session.harness === "paseo" && session.id === agentId) return true;
+        if (session.harness === "opencode" && (await resolve(session).catch(() => null)) === agentId) return true;
+      }
+      return false;
+    },
     statusTool,
     async refresh() {
       const refreshed = await tracker.refresh();

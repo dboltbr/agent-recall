@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildMergeQueue } from "../queue-status.ts";
 import { buildRelease, buildSnapshot, type Release, type ReleaseSnapshot } from "../release-status.ts";
-import { formatPrStatus, formatSnapshotStatus, searchStatusItems } from "../status-text.ts";
+import { formatPrStatus, formatSnapshotStatus, snapshotSessions } from "../status-text.ts";
 import { NOW } from "./fakes.ts";
 import { minutesAgo, run, RUNNERS } from "./releases.ts";
 
@@ -34,6 +34,7 @@ const queue = () =>
     ],
     ciRuns: [],
     jobsByRunId: new Map(),
+    sessionsBySha: new Map([["b2a0865deadbeefcafe", [{ harness: "paseo", host: "srv", id: "agent-pr" }]]]),
   });
 
 function snapshot(...releases: Release[]): ReleaseSnapshot {
@@ -67,19 +68,9 @@ test("status-text: sem alvo, o panorama lista ativo e fila; número ausente diz 
   assert.match(formatSnapshotStatus(buildSnapshot({ repository: "dboltbr/dbolt", workflow: "release", releases: [], runners: RUNNERS, now: NOW }), {}, NOW), /Nenhum release ativo/);
 });
 
-test("status-text: busca do attachment casa número, título e branch, com teto de itens", () => {
+test("status-text: snapshotSessions junta pusher, trailers, handoffs e sessões dos PRs", () => {
   const snap = snapshot(release(768, "green", "completed"));
-  const byNumber = searchStatusItems(snap, "#5298", NOW);
-  assert.equal(byNumber[0]!.id, "pr-5298");
-  assert.equal(byNumber[0]!.identifier, "#5298");
-  assert.equal(byNumber[0]!.resourceType, "pull-request");
-  assert.match(byNumber[0]!.text, /PR #5298/);
-  const byBranch = searchStatusItems(snap, "ramais-lote", NOW);
-  assert.ok(byBranch.some((item) => item.id === "pr-5298"));
-  const byTitle = searchStatusItems(snap, "morador", NOW);
-  assert.ok(byTitle.some((item) => item.id === "release-768"));
-  assert.deepEqual(searchStatusItems(snap, "nada-a-ver", NOW), []);
-  assert.deepEqual(searchStatusItems(null, "5298", NOW), []);
-  const all = searchStatusItems(snap, "", NOW);
-  assert.equal(all.length, 2);
+  const sessions = snapshotSessions(snap);
+  assert.ok(sessions.some((s) => s.harness === "opencode" && s.id === "ses_pusher"), "pusher");
+  assert.ok(sessions.some((s) => s.harness === "paseo" && s.id === "agent-pr"), "sessão do PR");
 });

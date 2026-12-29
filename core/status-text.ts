@@ -1,6 +1,5 @@
-// Plain-text rendering of the release snapshot: the agent tool (`release_status`) and the
-// composer attachment source read the same words the popovers draw, in one place. Pure: the
-// snapshot in, text out (durations from `now`).
+// Plain-text rendering of the release snapshot for the `release_status` agent tool: the same
+// words the popovers draw, in one place. Pure: the snapshot in, text out (durations from `now`).
 import {
   ciRunDurationMs,
   dequeueReasonSummary,
@@ -18,6 +17,7 @@ import {
   releaseDurationMs,
   type Release,
   type ReleaseSnapshot,
+  type Session,
 } from "./release-status.ts";
 
 export interface StatusQuery {
@@ -90,61 +90,14 @@ export function formatSnapshotStatus(
   return overview(snapshot, now);
 }
 
-export interface StatusSearchItem {
-  readonly id: string;
-  readonly identifier: string;
-  readonly title: string;
-  readonly subtitle?: string;
-  readonly url: string;
-  readonly text: string;
-  readonly resourceType: string;
-}
-
-const SEARCH_LIMIT = 10;
-
-/** Attachment-source items: PRs and releases matching the typed number, title words or branch. */
-export function searchStatusItems(
-  snapshot: ReleaseSnapshot | null,
-  query: string,
-  now: Date,
-): readonly StatusSearchItem[] {
-  if (!snapshot) return [];
-  const needle = query.trim().toLowerCase().replace(/^#/, "");
-  const matches = (haystacks: readonly string[]) => !needle || haystacks.some((text) => text.toLowerCase().includes(needle));
-  const prs = (snapshot.queue?.prs ?? []).filter((pr) => matches([String(pr.number), pr.title, pr.branch]));
-  const releases = snapshot.releases.filter((release) =>
-    matches([
-      String(release.number),
-      release.title,
-      ...(release.prs ?? []).flatMap((pr) => [pr.title ?? "", pr.branch ?? ""]),
-    ]),
-  );
-  const exactPr = needle ? prs.find((pr) => String(pr.number) === needle) : undefined;
-  const exactRelease = needle ? releases.find((release) => String(release.number) === needle) : undefined;
-  const orderedPrs = exactPr ? [exactPr, ...prs.filter((pr) => pr !== exactPr)] : prs;
-  const orderedReleases = exactRelease ? [exactRelease, ...releases.filter((release) => release !== exactRelease)] : releases;
-  const items: StatusSearchItem[] = [];
-  for (const pr of orderedPrs) {
-    items.push({
-      id: `pr-${pr.number}`,
-      identifier: `#${pr.number}`,
-      title: pr.title,
-      subtitle: prStageBadge(pr).label,
-      url: pr.url,
-      text: formatPrStatus(pr, now),
-      resourceType: "pull-request",
-    });
+/** Every session the snapshot ties to a release or a queue PR (pusher, trailers, handoffs). */
+export function snapshotSessions(snapshot: ReleaseSnapshot): readonly Session[] {
+  const sessions: Session[] = [];
+  for (const release of snapshot.releases) {
+    if (release.pusher) sessions.push(release.pusher);
+    sessions.push(...release.sessions);
+    for (const handoff of release.handoffs) sessions.push(handoff.session);
   }
-  for (const release of orderedReleases) {
-    items.push({
-      id: `release-${release.number}`,
-      identifier: `release-${release.number}`,
-      title: release.title,
-      subtitle: releaseState(release, now),
-      url: release.url,
-      text: formatReleaseStatus(release, now),
-      resourceType: "release",
-    });
-  }
-  return items.slice(0, SEARCH_LIMIT);
+  for (const pr of snapshot.queue?.prs ?? []) sessions.push(...(pr.sessions ?? []));
+  return sessions;
 }
