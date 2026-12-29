@@ -1,5 +1,5 @@
 // Claude Code harness. There is no long-lived plugin process in Claude Code: the plugin's
-// `asyncRewake` hooks (SessionStart, Stop, PostToolUse) start this watcher inside each Claude Code
+// `asyncRewake` hooks (SessionStart, Stop, Interrupt, PostToolUse) start this watcher inside each Claude Code
 // process, and an `asyncRewake` hook that exits 2 wakes the model with its stderr. So:
 //
 // - One watcher per Claude Code process: `mkdir claude/armed/<CLAUDE_PID>` elects it and its pid

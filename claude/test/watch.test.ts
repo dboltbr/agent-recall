@@ -20,6 +20,7 @@ import {
   createClaudeWatcher,
   due,
   parseHookInput,
+  pickRequest,
   recordSession,
   runWatcher,
   transcriptCwd,
@@ -575,6 +576,19 @@ test("vigia saindo não começa chamado novo: sem trava de chamado, sem cópia",
   await watcher.idle();
   assert.equal(h.forks.length, 0);
   assert.equal(existsSync(join(h.stateDir, "release-90", "closed-session.owner")), false, "trava do chamado livre para o próximo poller");
+});
+
+test("pickRequest: cada chamado acorda uma vez só, na ordem; abrir mão do arquivo é o consumo", async () => {
+  // Claude Code para de acordar após 8 exit 2 seguidos (2.1.333): o vigia nunca pode repetir o
+  // mesmo pedido. O consumo é o rename pendente → picked-<ms> antes do wake.
+  const stateDir = await tempState();
+  const base = { kind: "blocked" as const, role: "blocked" as const, session: SESSION, createdAt: NOW.toISOString() };
+  await writeRequest(stateDir, { ...base, release: "release-90", lock: `${SESSION}.blocked`, text: "Release barrada release-90: …" });
+  await writeRequest(stateDir, { ...base, release: "release-91", lock: `${SESSION}.blocked`, text: "Release barrada release-91: …" });
+  assert.equal((await pickRequest(stateDir, SESSION, NOW))?.release, "release-90");
+  assert.equal((await pickRequest(stateDir, SESSION, NOW))?.release, "release-91");
+  assert.equal(await pickRequest(stateDir, SESSION, NOW), null);
+  assert.equal(await pickRequest(stateDir, SESSION, NOW), null);
 });
 
 test("dois vigias do mesmo Claude Code ao mesmo tempo: um só arma", async () => {
