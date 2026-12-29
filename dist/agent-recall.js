@@ -22736,7 +22736,7 @@ var index_default = {
   // No dispose: the poller and the newest context outlive location eviction (see ./poller.ts).
   setup(ctx) {
     attach(registry2, ctx, {
-      sha: true ? "1f81b51cb6a72ea7026597082f88bf996c2d29e2" : "unknown",
+      sha: true ? "afb3de9d94145a189a66af172410f88e214586ca" : "unknown",
       stateDir: stateDirectory(),
       pid: process.pid,
       clock: { now: () => /* @__PURE__ */ new Date() },
