@@ -8,7 +8,10 @@ marketplace `agent-recall`). Lê as notas `refs/notes/release-watch` e `refs/not
 `~/.local/state/agent-recall/paseo.alive`. Configuração em `~/.config/agent-recall/config.json`.
 
 Mostra o status das releases no Paseo: pílula no composer do agente que fez o push, linha no
-rodapé da sidebar, card na timeline e a tela Releases (Command Center "Abrir Releases").
+rodapé da sidebar, card na timeline e a tela Releases (Command Center "Abrir Releases", com a
+conversa do vigia inline). Notifica o usuário quando uma release fica vermelha, é revertida ou
+falha, e quando o Mergify ejetou um PR da fila — o toque abre a sessão dona ou a tela Releases.
+No chat do agente que fez o push, um cartão fixo no rodapé mostra a release ou o PR ao vivo.
 
 Limites conhecidos (chamado perdido quando o poller morre no meio, porta da trava tomada, troca
 de versão): README, seção "Limites conhecidos".
