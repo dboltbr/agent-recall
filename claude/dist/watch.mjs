@@ -23163,7 +23163,7 @@ async function main() {
     stateDir,
     claudePid,
     pid: process.pid,
-    sha: true ? "8013506db4637ab20969df9a88c760396758ce0c" : "unknown",
+    sha: true ? "b0c8c5cb32dc2af1341d6469e79838ed692639b4" : "unknown",
     clock,
     fetch: (url2, init) => fetch(url2, init),
     exec: nodeExec,
