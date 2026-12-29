@@ -74,6 +74,17 @@ function isReleaseProblem(release: Release): boolean {
   return release.verdict === "failed" || release.verdict === "red" || release.verdict === "reverted";
 }
 
+/** Sidebar footer icon badge: problem PRs in the pipeline plus a recent bad last release. */
+export function footerBadge(snapshot: ReleaseSnapshot | null | undefined, now: Date): { readonly text: string; readonly tone: "danger" } | null {
+  if (!snapshot) return null;
+  const problems = pipelinePrs(snapshot.queue).filter(isPrProblem).length;
+  const last = lastFinished(snapshot);
+  const badRelease = last && isRecentFinished(last, now) && isReleaseProblem(last) ? 1 : 0;
+  const total = problems + badRelease;
+  if (total === 0) return null;
+  return { text: total > 9 ? "9+" : String(total), tone: "danger" };
+}
+
 /** Short stage label for an active release (`deploy`, `img 3/9`, `vigia`, `faltam 7m`, `fila`). */
 export function releaseShortStage(release: Release, now: Date): string {
   if (release.status === "queued") return "fila";

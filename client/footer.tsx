@@ -4,7 +4,7 @@
 //   item drills into its full ReleaseBody / QueueBody with a "← Voltar ao overview" header.
 import type { PluginIconProps, PluginTheme } from "@getpaseo/plugin";
 import type { PluginPopoverProps, PluginSidebarItemProps } from "@getpaseo/plugin/client";
-import { Icon, Loading, SidebarRow } from "@getpaseo/plugin/client/ui";
+import { Icon, Loading, SidebarFooterIcon, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { ciRunDurationMs, isPrCiActive, prStageBadge, type PullRequestStatus } from "../shared/queue-status.ts";
@@ -13,6 +13,7 @@ import { formatShortDuration, isActive, RELEASE_REPOSITORY, releaseDurationMs, t
 import { retryReleases, useNow, useReleaseState } from "./data.ts";
 import {
   buildFooterOverview,
+  footerBadge,
   formatCompactAgo,
   isPrProblem,
   prEntryKey,
@@ -283,7 +284,7 @@ function DrilldownHeader({
   );
 }
 
-function FooterOverviewPopover({ theme, close, openScreen }: PluginPopoverProps) {
+export function FooterOverviewPopover({ theme, close, openScreen }: PluginPopoverProps) {
   const { view, error, loading } = useReleaseState();
   const now = useNow(15_000);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -488,6 +489,27 @@ function renderTrailing(theme: PluginTheme, trailing: FooterRowModel["trailing"]
     >
       {trailing.text}
     </Text>
+  );
+}
+
+/**
+ * Compact footer icon (Paseo >= 0.22.2) beside the release row: same popover, with a badge
+ * counting the problems that need attention (dequeued/failed PRs, a recent bad release).
+ */
+export function ReleaseFooterIcon({ currentScreen, openScreen, openPopover }: PluginSidebarItemProps) {
+  const { view } = useReleaseState();
+  const now = useNow(30_000);
+  const row = selectFooterRow(view?.snapshot, now);
+  const badge = footerBadge(view?.snapshot, now);
+  const onScreen = currentScreen?.screenId === RELEASES_SCREEN;
+  return (
+    <SidebarFooterIcon
+      icon="Rocket"
+      label={row.label}
+      active={onScreen}
+      badge={badge ?? undefined}
+      onPress={row.hasPopover ? () => openPopover(FooterOverviewPopover) : () => openScreen({ screenId: RELEASES_SCREEN })}
+    />
   );
 }
 

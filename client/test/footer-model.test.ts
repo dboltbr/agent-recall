@@ -6,6 +6,7 @@ import { NOW } from "../../core/test/fakes.ts";
 import { commit, job, midImages, minutesAgo, run, RUNNERS } from "../../core/test/releases.ts";
 import {
   buildFooterOverview,
+  footerBadge,
   formatCompactAgo,
   prEntryKey,
   prShortStage,
@@ -281,4 +282,31 @@ test("footer-model: overview coloca PRs falhos/ejetados sempre no topo da fila",
 
   const overview = buildFooterOverview(snapshot);
   assert.equal(overview.queuePrs[0]?.number, 999);
+});
+
+test("footer-model: badge do ícone conta PRs problema e release ruim recente", () => {
+  assert.equal(footerBadge(null, NOW), null);
+  assert.equal(footerBadge(makeSnapshot([finishedRelease(868, 15)]), NOW), null);
+  // Release recente falho: 1.
+  assert.deepEqual(footerBadge(makeSnapshot([finishedRelease(870, 10, "failure")]), NOW), { text: "1", tone: "danger" });
+  // Ejetado na fila soma com o release ruim.
+  const queue = buildMergeQueue({
+    pulls: [
+      {
+        number: 960,
+        title: "fix: broken test",
+        html_url: "https://gh/pr/960",
+        draft: false,
+        created_at: minutesAgo(20),
+        updated_at: minutesAgo(3),
+        head: { ref: "fix/broken-test", sha: "sha960" },
+        labels: [{ name: "queue" }, { name: "dequeued" }],
+      },
+    ],
+    ciRuns: [],
+    jobsByRunId: new Map(),
+  });
+  assert.deepEqual(footerBadge(makeSnapshot([finishedRelease(870, 10, "failure")], queue), NOW), { text: "2", tone: "danger" });
+  // Release ruim fora da janela recente (2h) não entra.
+  assert.equal(footerBadge(makeSnapshot([finishedRelease(870, 180, "failure")]), NOW), null);
 });

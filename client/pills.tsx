@@ -47,8 +47,8 @@ function prOfAgent(view: ReleaseView | null, agentId: string, workspaceId: strin
   return prForBranch(snapshot.queue, workspace.branch);
 }
 
-/** Active release → active/newer PR in merge queue → finished release in snapshot. */
-function targetOfAgent(
+/** Active release → active/newer PR in merge queue → finished release in snapshot. Shared with the chat footer card. */
+export function targetOfAgent(
   view: ReleaseView | null,
   agentId: string,
   workspaceId: string,

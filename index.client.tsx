@@ -1,7 +1,8 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { startReleaseStore } from "./client/data.ts";
 import { startDirectory } from "./client/directory.ts";
-import { ReleaseFooterItem } from "./client/footer.tsx";
+import { ReleaseChatFooter } from "./client/chat-footer.tsx";
+import { ReleaseFooterIcon, ReleaseFooterItem } from "./client/footer.tsx";
 import { startWorkspaceHeaderButtons } from "./client/header-buttons.tsx";
 import { RELEASES_SCREEN, setClientOpenScreen } from "./client/navigate.ts";
 import { startReleasePills } from "./client/pills.tsx";
@@ -34,6 +35,29 @@ export default function contribute(client: PluginClientContext) {
     startReleasePills(client),
     startWorkspaceHeaderButtons(client),
   ];
+  // Paseo >= 0.20.3 pins a chat footer card at the bottom of the pushing agent's chat.
+  if (client.addChatFooterItem) {
+    cleanups.push(client.addChatFooterItem({ id: "release-status", Component: ReleaseChatFooter }));
+  }
+  // Paseo >= 0.22.2 adds compact footer icons with badges; older apps keep only the row above.
+  if (client.addSidebarFooterIcon) {
+    cleanups.push(
+      client.addSidebarFooterIcon({ id: "release-status-icon", title: "Release (ícone)", Component: ReleaseFooterIcon }),
+    );
+  }
+  // "Abrir Releases" as a rebindable shortcut (Settings → Shortcuts) and Command Center action.
+  if (client.addAction && client.addKeybinding) {
+    cleanups.push(
+      client.addAction({
+        id: "show-releases",
+        title: "Abrir Releases",
+        icon: "Rocket",
+        context: "global",
+        run: (context) => context.openScreen({ screenId: RELEASES_SCREEN }),
+      }),
+      client.addKeybinding({ action: "show-releases", combo: "Mod+Alt+R" }),
+    );
+  }
   // Paseo 0.16+ adds badges directly to each workspace's sidebar meta line; older apps omit it.
   if (typeof client.addWorkspaceRowBadgeItem === "function") {
     cleanups.push(

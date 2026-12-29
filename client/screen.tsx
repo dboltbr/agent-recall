@@ -4,9 +4,9 @@
 // Also the hop target of the popovers and cards: `?open=<agent>&nonce=<ms>` opens that agent.
 import type { PluginTheme } from "@getpaseo/plugin";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { copyText, Icon, Loading, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
+import { AgentChat, copyText, Icon, Loading, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { openExternalUrl } from "@getpaseo/plugin/client";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { ciRunDurationMs, prStageBadge, queuedPrs, type MergeQueueSnapshot } from "../shared/queue-status.ts";
 import {
@@ -182,6 +182,9 @@ function RunPanel({
   const queue = active ? queueSummary(snapshot) : null;
   const hosts = useReachableHosts();
   const pusherTarget = release.pusher ? agentTarget(view, release.pusher, hosts) : null;
+  const watch = watchLinks(view, release, hosts);
+  const embed = watch[0] ?? null;
+  const [showChat, setShowChat] = useState(false);
   return (
     <Panel theme={theme}>
       <ReleaseHeader theme={theme} release={release} now={now} icon={!active} />
@@ -194,7 +197,7 @@ function RunPanel({
         onPress={pusherTarget ? () => openAgent(pusherTarget) : null}
       />
       <View style={{ marginTop: 18, marginBottom: 6 }}>
-        <Pipe theme={theme} release={release} now={now} compact={compact} watch={{ links: watchLinks(view, release, hosts), open: openAgent }} />
+        <Pipe theme={theme} release={release} now={now} compact={compact} watch={{ links: watch, open: openAgent }} />
       </View>
       {lanes.length ? (
         <>
@@ -219,6 +222,22 @@ function RunPanel({
         <LinkText theme={theme} href={release.url} icon="ExternalLink" label="ver run" />
         <LinkText theme={theme} href={commitUrl(snapshot.repository, release.headSha)} icon="GitCommitHorizontal" label="ver commit" muted />
       </View>
+      {embed && typeof AgentChat === "function" ? (
+        <View style={{ marginTop: 10 }}>
+          <PressText
+            theme={theme}
+            label={showChat ? "ocultar conversa do vigia" : `conversa do vigia · ${embed.label}`}
+            icon="MessagesSquare"
+            onPress={() => setShowChat((value) => !value)}
+            muted
+          />
+          {showChat ? (
+            <View style={{ height: 360, marginTop: 10 }}>
+              <AgentChat agentId={embed.agentId} {...(embed.serverId ? { hostId: embed.serverId } : {})} composer={false} />
+            </View>
+          ) : null}
+        </View>
+      ) : null}
     </Panel>
   );
 }
