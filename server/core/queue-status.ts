@@ -91,6 +91,10 @@ export const PullRequestStatusSchema = z.object({
   runningJobs: z.array(z.string()),
   failedJob: z.string().nullable(),
   jobs: z.array(CiJobSchema),
+  /** Attempt of the `ci` run: a rerun that fails again is another failure. */
+  runAttempt: z.number().optional(),
+  /** A PR waiting for the queue that conflicts with its base: Mergify skips it without a word. */
+  conflict: z.boolean().optional(),
   /** Reason and failing checks from Mergify's latest dequeue comment when `stage === "dequeued"`. */
   dequeue: DequeueInfoSchema.nullable().optional(),
   /** `Agent-Session` trailer(s) on the PR's head commit, so agents match even off-branch. */
@@ -124,6 +128,7 @@ export interface GitHubPullRequest {
 
 export interface GitHubCiRun {
   readonly id: number;
+  readonly run_attempt?: number;
   readonly head_branch: string | null;
   readonly head_sha: string;
   readonly status: string | null;
@@ -183,7 +188,7 @@ export function parseBatchName(body?: string | null): string | null {
 
 const MERGIFY_PAYLOAD_RE = /-\*-\s*Mergify Payload\s*-\*-\s*([\s\S]*?)\s*-\*-\s*Mergify Payload End\s*-\*-/;
 const MERGIFY_BOT_RE = /^mergify(?:\[bot\])?$/i;
-const MERGIFY_FAILING_CHECK_RE = /^\s*-\s*❌\s*\[`?([^`\]]+)`?\]\((https?:\/\/[^)\s]+)\)/gm;
+const MERGIFY_REPORT_RE = /<!-- mergify:report (\{.*\}) -->/;
 const MERGIFY_DRAFT_PR_RE = /draft\s+\[#(\d+)\]\(([^)\s]+)\)/i;
 const GITHUB_RUN_URL_RE = /^(https:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\/\d+)/;
 
@@ -196,6 +201,23 @@ interface RawMergifyPayload {
     readonly message?: unknown;
     readonly checks?: unknown;
   } | null;
+}
+
+interface ReportedCheck {
+  readonly name: string;
+  readonly result?: string;
+  readonly url?: string;
+}
+
+/** The checks in the comment's `mergify:report`, or none when it is missing or unreadable. */
+function reportedChecks(body: string): ReportedCheck[] {
+  try {
+    const report = JSON.parse(MERGIFY_REPORT_RE.exec(body)?.[1] ?? "{}") as { failing_checks?: unknown };
+    const checks = Array.isArray(report.failing_checks) ? (report.failing_checks as Partial<ReportedCheck>[]) : [];
+    return checks.filter((check): check is ReportedCheck => typeof check?.name === "string" && check.name.trim() !== "");
+  } catch {
+    return [];
+  }
 }
 
 /** Parses one Mergify status comment; returns details only when its payload has `state: "dequeued"`. */
@@ -217,24 +239,22 @@ export function parseMergifyDequeueComment(body: string | null | undefined, gith
   const reasonMessage = typeof reason?.message === "string" && reason.message.trim() ? reason.message.trim() : null;
   const leftAt = typeof payload.left_at === "string" ? validTimestamp(payload.left_at) : null;
 
-  const urlByName = new Map<string, string>();
-  for (const match of body.matchAll(MERGIFY_FAILING_CHECK_RE)) {
-    const name = match[1]?.trim();
-    const url = match[2]?.trim();
-    if (name && url && !urlByName.has(name)) urlByName.set(name, url);
-  }
+  const reported = reportedChecks(body);
+  const urlByName = new Map(reported.flatMap(({ name, url }) => (url ? [[name, url] as const] : [])));
+  // One red job cancels its siblings, and Mergify lists them all: only the failures matter.
+  const cancelled = new Set(reported.filter(({ result }) => result?.startsWith("cancelled")).map(({ name }) => name));
 
   const orderedNames: string[] = [];
   const addName = (name: string) => {
     const trimmed = name.trim();
-    if (trimmed && !orderedNames.includes(trimmed)) orderedNames.push(trimmed);
+    if (trimmed && !cancelled.has(trimmed) && !orderedNames.includes(trimmed)) orderedNames.push(trimmed);
   };
   if (Array.isArray(reason?.checks)) {
     for (const entry of reason.checks) {
       if (typeof entry === "string") addName(entry);
     }
   }
-  for (const name of urlByName.keys()) addName(name);
+  for (const { name } of reported) addName(name);
 
   // Surface specific failing jobs ahead of the aggregate `ci-queue` gate.
   orderedNames.sort((a, b) => Number(a === "ci-queue") - Number(b === "ci-queue"));
@@ -389,6 +409,8 @@ export interface BuildMergeQueueInput {
   readonly sessionsBySha?: ReadonlyMap<string, readonly SessionRef[]>;
   /** Mergify dequeue reason and failing queue checks keyed by PR number (only for `dequeued` PRs). */
   readonly dequeueByPr?: ReadonlyMap<number, DequeueInfo | null>;
+  /** PRs GitHub reports as conflicting with their base. */
+  readonly conflicts?: ReadonlySet<number>;
 }
 
 export function buildMergeQueue(input: BuildMergeQueueInput): MergeQueueSnapshot {
@@ -494,6 +516,8 @@ export function buildMergeQueue(input: BuildMergeQueueInput): MergeQueueSnapshot
       ...runTimestamps(run),
       ...summary,
       failedJob,
+      ...(run?.run_attempt ? { runAttempt: run.run_attempt } : {}),
+      ...(input.conflicts?.has(pr.number) ? { conflict: true } : {}),
       ...(dequeue ? { dequeue } : {}),
       ...(sessions ? { sessions } : {}),
       updatedAt: pr.updated_at,

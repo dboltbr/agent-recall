@@ -84,6 +84,11 @@ export async function acquireLock(stateDir: string, release: string, leaf: strin
   }
 }
 
+/** Gives a taken lock back, for a call that reached nobody and may be tried again. */
+export async function releaseLock(stateDir: string, release: string, leaf: string): Promise<void> {
+  await rm(join(stateDir, release.replace(SAFE, "_"), leaf.replace(SAFE, "_")), { recursive: true, force: true });
+}
+
 const HANDOFF_FILE = "handoff.json";
 
 /**

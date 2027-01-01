@@ -31,6 +31,8 @@ export interface ReleaseServiceOptions {
   readonly agent: (id: string) => Promise<AgentDirectoryEntry | null>;
   /** The id of the agent of this daemon running the OpenCode session `sessionId`, or null. */
   readonly agentOfSession: (sessionId: string) => Promise<string | null>;
+  /** The merge queue of every load. */
+  readonly onQueue?: (queue: ReleaseSnapshot["queue"]) => void;
   /** Host push notifications (absent on daemons without them): bad releases and dequeued PRs. */
   readonly notifications?: PluginNotifications;
 }
@@ -135,6 +137,7 @@ export function createReleaseService(options: ReleaseServiceOptions): ReleaseSer
   async function publish(snapshot: ReleaseSnapshot | null, previous: ReleaseSnapshot | null = null): Promise<void> {
     void saveSnapshot(snapshot);
     if (!snapshot) return;
+    if (!snapshot.error) options.onQueue?.(snapshot.queue);
     await notifyNotices(snapshot, previous).catch((error) => log.warn(`notificações: ${describe(error)}`));
   }
 

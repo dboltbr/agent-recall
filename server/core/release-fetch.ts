@@ -5,6 +5,7 @@ import { releaseName } from "./notes.ts";
 import { describe } from "./poll.ts";
 import {
   buildMergeQueue,
+  ciRunState,
   CI_WORKFLOW,
   hasActiveQueueWork,
   isMergifyBatchBranch,
@@ -401,10 +402,16 @@ export function createReleaseSource(options: ReleaseSourceOptions): ReleaseSourc
       }
       let extra = 0;
       for (const pr of pulls) {
-        if (isMergifyBatchBranch(pr.head.ref) || extra >= 3) continue;
+        if (isMergifyBatchBranch(pr.head.ref)) continue;
         const labels = (pr.labels ?? []).map((label) => label.name ?? "");
         const run = matchCiRun(runs, pr.head.ref, pr.head.sha);
         if (!run || toInspect.has(run.id)) continue;
+        // The owner is called with the failing job, so these do not count against the limit.
+        if (labels.includes("queue") && ciRunState(run) === "failure") {
+          toInspect.set(run.id, run);
+          continue;
+        }
+        if (extra >= 3) continue;
         if (labels.includes("queue") || run.status === "in_progress" || run.conclusion === "failure") {
           toInspect.set(run.id, run);
           extra++;
@@ -413,7 +420,7 @@ export function createReleaseSource(options: ReleaseSourceOptions): ReleaseSourc
       const jobsByRunId = new Map<number, readonly GitHubCiJob[]>();
       if (toInspect.size > 0) {
         await pool([...toInspect.values()], async (run) => {
-          const key = `ci:${run.id}`;
+          const key = `ci:${run.id}:${run.run_attempt ?? 1}`;
           const done = finishedJobs.get(key);
           if (done) {
             jobsByRunId.set(run.id, done);
@@ -498,7 +505,23 @@ export function createReleaseSource(options: ReleaseSourceOptions): ReleaseSourc
           }
         });
       }
-      lastQueue = buildMergeQueue({ pulls, ciRuns: runs, jobsByRunId, sessionsBySha, dequeueByPr });
+      const conflicts = new Set<number>();
+      const waiting = pulls.filter(
+        (pr) =>
+          !isMergifyBatchBranch(pr.head.ref) &&
+          !batchPrNumbers.has(pr.number) &&
+          !dequeuedSet.has(pr.number) &&
+          (pr.labels ?? []).some((label) => label.name === "queue"),
+      );
+      // Only the single-PR route tells mergeability; it is null while GitHub computes it.
+      await pool(waiting, async (pr) => {
+        const detail = await get<{ mergeable?: boolean | null }>(`repos/${repository}/pulls/${pr.number}`, token).catch((error) => {
+          options.log.warn(`conflito do PR #${pr.number}: ${describe(error)}`);
+          return null;
+        });
+        if (detail?.mergeable === false) conflicts.add(pr.number);
+      });
+      lastQueue = buildMergeQueue({ pulls, ciRuns: runs, jobsByRunId, sessionsBySha, dequeueByPr, conflicts });
       return lastQueue;
     } catch {
       return lastQueue;

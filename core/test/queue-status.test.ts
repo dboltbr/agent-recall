@@ -257,8 +257,7 @@ DO NOT EDIT
 - ❌ **Checks failed** · draft [#865](/dboltbr/dbolt/pull/865)
 
 Failing checks:
-- ❌ [\`ci-queue\`](https://github.com/dboltbr/dbolt/actions/runs/45907594292/job/140211462263) ([job log](https://github.com/dboltbr/dbolt/actions/runs/45907594292/job/140211462263))
-- ❌ [\`policy\`](https://github.com/dboltbr/dbolt/actions/runs/45907594292/job/140207961752) ([job log](https://github.com/dboltbr/dbolt/actions/runs/45907594292/job/140207961752))`;
+<!-- mergify:report {"failing_checks":[{"name":"ci-queue","result":"failure","url":"https://github.com/dboltbr/dbolt/actions/runs/45907594292/job/140211462263"},{"name":"policy","result":"failure","url":"https://github.com/dboltbr/dbolt/actions/runs/45907594292/job/140207961752"}]} -->`;
 
   const latestBody = `<!---
 DO NOT EDIT
@@ -270,8 +269,7 @@ DO NOT EDIT
 - ❌ **Checks failed** · draft [#1025](/dboltbr/dbolt/pull/1025)
 
 Failing checks:
-- ❌ [\`ci-queue\`](https://github.com/dboltbr/dbolt/actions/runs/46210521662/job/141185951809) ([job log](https://github.com/dboltbr/dbolt/actions/runs/46210521662/job/141185951809))
-- ❌ [\`browser-tests (3)\`](https://github.com/dboltbr/dbolt/actions/runs/46210521662/job/141183028050) ([job log](https://github.com/dboltbr/dbolt/actions/runs/46210521662/job/141183028050))`;
+<!-- mergify:report {"failing_checks":[{"name":"ci-queue","result":"failure","url":"https://github.com/dboltbr/dbolt/actions/runs/46210521662/job/141185951809"},{"name":"browser-tests (3)","result":"failure","url":"https://github.com/dboltbr/dbolt/actions/runs/46210521662/job/141183028050"}]} -->`;
 
   const comments: GitHubIssueComment[] = [
     { id: 1, user: { login: "mergify[bot]" }, body: olderBody },
