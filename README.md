@@ -115,6 +115,19 @@ substitui a fonte de incidentes dos callbacks Paseo/OpenCode/Claude Code, sem mu
   processo inteiro: o despejo da localização ociosa não o para (o contexto descartado segue
   chamando sessões). O heartbeat só é gravado depois que o contexto respondeu. Arquivo do plugin
   trocado com outro SHA assume o poller no mesmo processo.
+## PR que precisa da dona (Paseo)
+
+A sessão do trailer `Agent-Session` no último commit do PR é a dona; uma lane responde pela
+sessão-mãe. O plugin do host dela a chama uma vez por evento, com o job que falhou e o próximo passo:
+
+- `ci-pr` vermelho ou conflito com a main, só em PR com a label `queue`;
+- saída da fila do Mergify, menos a retirada manual e a que um push novo causa.
+
+Merge, check verde e comentário não chamam ninguém. Dona arquivada: um agente novo assume, com o mesmo
+modelo, no workspace dela ou, se ele também foi arquivado, numa worktree aberta do PR. Ele leva o
+rótulo `agent-recall/pr=<n>` e recebe os avisos seguintes. Entrega recusada é repetida até três vezes.
+`ci-pr` e saída da fila com mais de 8 h não chamam: host desligado por mais tempo perde o aviso.
+
 ## Travas do host
 
 Os pollers do host, um por harness (`opencode.poller`, `claude.poller`), são escuta TCP em

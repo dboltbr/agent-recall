@@ -13,11 +13,16 @@ import { HEARTBEAT_MS } from "./core/route.ts";
 import { cancelUpdates, scheduleUpdates, updatePaseo } from "./core/self-update.ts";
 import type { Exec, Logger, SessionRef } from "./core/types.ts";
 import { createWatcher } from "./core/watcher.ts";
+import { createPrRecall, PR_LABEL, type PrDelivery } from "./pr-recall.ts";
 import { createReleaseService, type ReleaseService } from "./release.ts";
 
 const REPO = "dboltbr/agent-recall";
 const UPDATE_KEY = Symbol.for("dbolt.agent-recall.paseo.update");
 const CLI_TIMEOUT_MS = 30_000;
+/** A launch that first creates a worktree. */
+const WORKTREE_TIMEOUT_MS = 180_000;
+/** The Paseo project whose pull requests the release tracker follows. */
+const PR_PROJECT = "dbolt";
 
 const log: Logger = {
   info: (message) => console.log(`[agent-recall] ${message}`),
@@ -29,8 +34,8 @@ function paseoHome(): string {
   return process.env["PASEO_HOME"] || join(homedir(), ".paseo");
 }
 
-async function paseo(exec: Exec, args: readonly string[]): Promise<string> {
-  const result = await exec("paseo", [...args, "--home", paseoHome()], { timeoutMs: CLI_TIMEOUT_MS });
+async function paseo(exec: Exec, args: readonly string[], timeoutMs = CLI_TIMEOUT_MS): Promise<string> {
+  const result = await exec("paseo", [...args, "--home", paseoHome()], { timeoutMs });
   if (result.code !== 0) throw new Error(`paseo ${args[0]}: ${(result.stderr || result.stdout).trim().slice(0, 400)}`);
   return result.stdout;
 }
@@ -89,14 +94,35 @@ async function lanesByParent(directory: AgentDirectory, serverId: string): Promi
   return lanes;
 }
 
-export function createDelivery(exec: Exec, stateDir: string, serverId: string, directory: AgentDirectory): Delivery {
-  async function run(args: string[], text: string): Promise<string> {
-    const out = await paseo(exec, ["run", "--no-wait", "--json", ...args, text]);
+export function createDelivery(exec: Exec, stateDir: string, serverId: string, directory: AgentDirectory): Delivery & Pick<PrDelivery, "takeOver"> {
+  async function run(args: string[], text: string, timeoutMs?: number): Promise<string> {
+    const out = await paseo(exec, ["run", "--no-wait", "--json", ...args, text], timeoutMs);
     const id = (JSON.parse(out) as { agentId?: string }).agentId;
     if (!id) throw new Error("paseo run sem agentId");
     return id;
   }
+  /** What makes a new agent like `record`: provider, model, mode and thinking level. */
+  async function likeness(record: AgentRecord): Promise<string[]> {
+    const { Mode } = JSON.parse(await paseo(exec, ["inspect", record.id, "--json"])) as { Mode?: string | null };
+    const args = ["--provider", record.provider];
+    if (Mode) args.push("--mode", Mode);
+    if (record.thinking) args.push("--thinking", record.thinking);
+    return args;
+  }
   return {
+    // Archiving a session usually archives its workspace too: then the PR gets a worktree of its own.
+    async takeOver(target: SessionRef, pr: number, text: string, title: string) {
+      const record = await directory.get(target.id);
+      if (!record) throw new Error(`agente ${target.id} sem registro`);
+      const workspaces = JSON.parse(await paseo(exec, ["workspace", "ls", "--json"])) as { workspaceId: string; project: string; isolation: string; cwd: string }[];
+      const open = workspaces.some((workspace) => workspace.workspaceId === record.workspaceId);
+      const checkout = workspaces.find((workspace) => workspace.project === PR_PROJECT && workspace.isolation === "local");
+      if (!open && !checkout) throw new Error(`nenhum workspace local de ${PR_PROJECT} para abrir o PR #${pr}`);
+      const place = open
+        ? ["--workspace", record.workspaceId!]
+        : ["--cwd", checkout!.cwd, "--new-workspace", "worktree", "--worktree-mode", "checkout-pr", "--pr-number", String(pr)];
+      return run([...place, "--title", title, "--label", `${PR_LABEL}=${pr}`, ...(await likeness(record))], text, WORKTREE_TIMEOUT_MS);
+    },
     async promptCandidate(target: SessionRef, text: string, key: string) {
       const file = join(stateDir, `candidate-${process.pid}-${Date.now()}.txt`);
       await writeFile(file, text, 'utf8');
@@ -168,11 +194,7 @@ export function createDelivery(exec: Exec, stateDir: string, serverId: string, d
     async fallback(target: SessionRef, text: string, title: string) {
       const record = await directory.get(target.id);
       if (!record?.workspaceId) throw new Error(`agente ${target.id} sem registro de workspace`);
-      const { Mode } = JSON.parse(await paseo(exec, ["inspect", target.id, "--json"])) as { Mode?: string | null };
-      const args = ["--workspace", record.workspaceId, "--title", title, "--provider", record.provider];
-      if (Mode) args.push("--mode", Mode);
-      if (record.thinking) args.push("--thinking", record.thinking);
-      return run(args, text);
+      return run(["--workspace", record.workspaceId, "--title", title, ...(await likeness(record))], text);
     },
   };
 }
@@ -195,6 +217,7 @@ export function startPaseoRecall(recallOptions: PaseoRecallOptions = {}): PaseoR
   const directory = createAgentDirectory(() => listAgents((args) => paseo(exec, args)));
   let stop: (() => Promise<void>) | null = null;
   let stopped = false;
+  let prs: ReturnType<typeof createPrRecall> | null = null;
   const release = createReleaseService({
     fetch: (input, init) => fetch(input, init),
     clock,
@@ -206,6 +229,7 @@ export function startPaseoRecall(recallOptions: PaseoRecallOptions = {}): PaseoR
     },
     agentOfSession,
     notifications: recallOptions.notifications,
+    onQueue: (queue) => void prs?.handle(queue),
   });
   const boot = (async () => {
     const serverId = (await readFile(join(paseoHome(), "server-id"), "utf8")).trim();
@@ -213,6 +237,19 @@ export function startPaseoRecall(recallOptions: PaseoRecallOptions = {}): PaseoR
     if (stopped) return;
     log.info(`iniciado: host ${serverId}, SHA ${sha.slice(0, 12)}, pid ${process.pid}`);
     release.setHost(serverId);
+    const delivery = createDelivery(exec, stateDir, serverId, directory);
+    prs = createPrRecall({
+      delivery: {
+        send: (target, text) => delivery.prompt(target, text, null as never),
+        resolveRoot: (target) => delivery.resolveRoot!(target),
+        takeOver: delivery.takeOver,
+      },
+      directory,
+      stateDir,
+      host: serverId,
+      clock,
+      log,
+    });
     const watcher = createWatcher({
       harness: "paseo",
       host: () => serverId,
@@ -223,7 +260,7 @@ export function startPaseoRecall(recallOptions: PaseoRecallOptions = {}): PaseoR
       clock,
       fetch: (input, init) => fetch(input, init),
       exec,
-      delivery: createDelivery(exec, stateDir, serverId, directory),
+      delivery,
       log,
       release: release.tracker,
     });

@@ -402,6 +402,7 @@ test("loadQueue: busca comentários de ejeção só para PR dequeued e cacheia p
   const { state } = fixture();
   const github = api(state);
   let prUpdatedAt = "2026-11-29T01:31:00Z";
+  let mergeable: boolean | null = null;
   let commentCalls = 0;
   const mergifyBody = `<!---
 DO NOT EDIT
@@ -413,7 +414,7 @@ DO NOT EDIT
 - ❌ **Checks failed** · draft [#1025](/dboltbr/dbolt/pull/1025)
 
 Failing checks:
-- ❌ [\`browser-tests (3)\`](https://github.com/dboltbr/dbolt/actions/runs/46210521662/job/141183028050)`;
+<!-- mergify:report {"failing_checks":[{"name":"browser-tests (3)","result":"failure","url":"https://github.com/dboltbr/dbolt/actions/runs/46210521662/job/141183028050"}]} -->`;
 
   const fetch: typeof github.fetch = async (url, init) => {
     if (url.endsWith(PULLS_PATH)) {
@@ -450,6 +451,7 @@ Failing checks:
         headers: { "content-type": "application/json" },
       });
     }
+    if (url.endsWith("/pulls/750")) return new Response(JSON.stringify({ mergeable }), { status: 200 });
     if (url.includes("/issues/750/comments")) {
       throw new Error("não deve buscar comentários para PR que não está dequeued");
     }
@@ -470,10 +472,13 @@ Failing checks:
   assert.equal(pr746.dequeue?.draftPrNumber, 1025);
   assert.equal(pr746.dequeue?.runUrl, "https://github.com/dboltbr/dbolt/actions/runs/46210521662");
   assert.equal(commentCalls, 1);
+  assert.equal(first.queue?.prs.find((item) => item.number === 750)?.conflict, undefined, "null: o GitHub ainda calcula");
+  mergeable = false;
 
   // Same updated_at: served from cache without touching the comments route.
-  await source.load({ token: "t", notes: NOTES });
+  const second = await source.load({ token: "t", notes: NOTES });
   assert.equal(commentCalls, 1);
+  assert.equal(second.queue?.prs.find((item) => item.number === 750)?.conflict, true);
 
   // updated_at moved: re-reads comments.
   prUpdatedAt = "2026-11-29T01:40:00Z";
