@@ -4,6 +4,7 @@
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { createAgentDirectory, listAgents, type AgentDirectory, type AgentRecord } from "./agents.ts";
 import type { Delivery } from "./core/deliver.ts";
 import { nodeExec } from "./core/exec.ts";
 import { loadConfig, stateDirectory } from "./core/host.ts";
@@ -52,38 +53,12 @@ async function installedSha(exec: Exec): Promise<string> {
   return "unknown";
 }
 
-interface AgentRecord {
-  readonly id?: string;
-  readonly title?: string | null;
-  readonly workspaceId?: string;
-  readonly provider?: string;
-  readonly cwd?: string;
-  readonly config?: { readonly model?: string; readonly modeId?: string; readonly thinkingOptionId?: string };
-  readonly persistence?: { readonly sessionId?: string | null } | null;
-  readonly labels?: Readonly<Record<string, string>> | null;
-  /** `running` while in a turn; the daemon rewrites the record as the agent works. */
-  readonly lastStatus?: string;
-  readonly updatedAt?: string;
-  /** Set once archived: the agent cannot be called and works no more. */
-  readonly archivedAt?: string | null;
-}
-
 /** A lane's label: the agent that spawned it. */
 const PARENT_LABEL = "paseo.parent-agent-id";
 /** The daemon the parent agent lives on; absent on agents older than the label. */
 const PARENT_SERVER_LABEL = "paseo.parent-server-id";
 /** Lanes of lanes are followed this deep at most (a cycle in the records cannot loop). */
 const MAX_DEPTH = 10;
-
-/** The daemon's agent record (`$PASEO_HOME/agents/<project>/<id>.json`): workspace and model. */
-async function agentRecord(id: string): Promise<AgentRecord | null> {
-  const root = join(paseoHome(), "agents");
-  for (const project of await readdir(root).catch(() => [] as string[])) {
-    const raw = await readFile(join(root, project, `${id}.json`), "utf8").catch(() => null);
-    if (raw) return JSON.parse(raw) as AgentRecord;
-  }
-  return null;
-}
 
 /** The agent whose OpenCode session is `sessionId` (record `persistence.sessionId`), or null. */
 async function agentOfSession(sessionId: string): Promise<string | null> {
@@ -93,40 +68,20 @@ async function agentOfSession(sessionId: string): Promise<string | null> {
       if (!file.endsWith(".json")) continue;
       const raw = await readFile(join(root, project, file), "utf8").catch(() => null);
       if (!raw?.includes(sessionId)) continue;
-      const record = JSON.parse(raw) as AgentRecord;
+      const record = JSON.parse(raw) as { id?: string; provider?: string; persistence?: { sessionId?: string | null } | null };
       if (record.provider === "opencode" && record.persistence?.sessionId === sessionId) return record.id ?? file.slice(0, -5);
     }
   }
   return null;
 }
 
-/** Every agent record of this daemon, in one pass over the files; unreadable ones are skipped. */
-async function agentRecords(): Promise<AgentRecord[]> {
-  const root = join(paseoHome(), "agents");
-  const out: AgentRecord[] = [];
-  for (const project of await readdir(root).catch(() => [] as string[])) {
-    const files = (await readdir(join(root, project)).catch(() => [] as string[])).filter((file) => file.endsWith(".json"));
-    const raws = await Promise.all(files.map((file) => readFile(join(root, project, file), "utf8").catch(() => null)));
-    raws.forEach((raw, index) => {
-      if (!raw) return;
-      try {
-        const record = JSON.parse(raw) as AgentRecord;
-        out.push({ ...record, id: record.id ?? files[index]!.slice(0, -5) });
-      } catch {
-        // A record being rewritten right now: the next tick reads it whole.
-      }
-    });
-  }
-  return out;
-}
-
 /** The live (not archived) lanes of each agent on this daemon, by parent id. */
-async function lanesByParent(serverId: string): Promise<Map<string, AgentRecord[]>> {
+async function lanesByParent(directory: AgentDirectory, serverId: string): Promise<Map<string, AgentRecord[]>> {
   const lanes = new Map<string, AgentRecord[]>();
-  for (const record of await agentRecords()) {
+  for (const record of await directory.all()) {
     if (record.archivedAt) continue;
-    const parent = record.labels?.[PARENT_LABEL];
-    const server = record.labels?.[PARENT_SERVER_LABEL];
+    const parent = record.labels[PARENT_LABEL];
+    const server = record.labels[PARENT_SERVER_LABEL];
     if (typeof parent !== "string" || !parent || parent === record.id) continue;
     if (typeof server === "string" && server && server !== serverId) continue;
     lanes.set(parent, [...(lanes.get(parent) ?? []), record]);
@@ -134,7 +89,7 @@ async function lanesByParent(serverId: string): Promise<Map<string, AgentRecord[
   return lanes;
 }
 
-export function createDelivery(exec: Exec, stateDir: string, serverId: string): Delivery {
+export function createDelivery(exec: Exec, stateDir: string, serverId: string, directory: AgentDirectory): Delivery {
   async function run(args: string[], text: string): Promise<string> {
     const out = await paseo(exec, ["run", "--no-wait", "--json", ...args, text]);
     const id = (JSON.parse(out) as { agentId?: string }).agentId;
@@ -166,12 +121,12 @@ export function createDelivery(exec: Exec, stateDir: string, serverId: string): 
     async resolveRoot(target: SessionRef) {
       let id = target.id;
       for (let depth = 0; depth < MAX_DEPTH; depth++) {
-        const labels = (await agentRecord(id))?.labels;
+        const labels = (await directory.get(id))?.labels;
         const parent = labels?.[PARENT_LABEL];
         if (typeof parent !== "string" || !parent || parent === id) break;
         const server = labels?.[PARENT_SERVER_LABEL];
         if (typeof server === "string" && server && server !== serverId) break;
-        const record = await agentRecord(parent);
+        const record = await directory.get(parent);
         if (!record || record.archivedAt) break;
         id = parent;
       }
@@ -179,7 +134,7 @@ export function createDelivery(exec: Exec, stateDir: string, serverId: string): 
     },
     // In a turn or active in the last 10 min (`paseo inspect`: the daemon's live view of the agent
     // itself), or one of its live lanes (down the parent label) likewise: an orchestrator waits
-    // idle while its lanes do the work. The lanes come from one pass over the agent records, not a
+    // idle while its lanes do the work. The lanes come from one listing, not a
     // CLI call per lane: an orchestrator may hold dozens.
     async isWorking(target: SessionRef) {
       const now = Date.now();
@@ -190,15 +145,15 @@ export function createDelivery(exec: Exec, stateDir: string, serverId: string): 
       };
       const agent = JSON.parse(await paseo(exec, ["inspect", target.id, "--json"])) as { Status?: unknown; UpdatedAt?: unknown };
       if (active(agent.Status, agent.UpdatedAt)) return true;
-      const lanes = await lanesByParent(serverId);
+      const lanes = await lanesByParent(directory, serverId);
       let level = [target.id];
       const seen = new Set(level);
       for (let depth = 0; depth < MAX_DEPTH && level.length > 0; depth++) {
         const next: string[] = [];
         for (const id of level) {
           for (const lane of lanes.get(id) ?? []) {
-            if (!lane.id || seen.has(lane.id)) continue;
-            if (active(lane.lastStatus, lane.updatedAt)) return true;
+            if (seen.has(lane.id)) continue;
+            if (active(lane.status, lane.updatedAt)) return true;
             seen.add(lane.id);
             next.push(lane.id);
           }
@@ -211,13 +166,12 @@ export function createDelivery(exec: Exec, stateDir: string, serverId: string): 
       return run(["--cwd", directory, "--title", title], text);
     },
     async fallback(target: SessionRef, text: string, title: string) {
-      const record = await agentRecord(target.id);
+      const record = await directory.get(target.id);
       if (!record?.workspaceId) throw new Error(`agente ${target.id} sem registro de workspace`);
-      const provider = record.config?.model ? `${record.provider}/${record.config.model}` : record.provider;
-      const args = ["--workspace", record.workspaceId, "--title", title];
-      if (provider) args.push("--provider", provider);
-      if (record.config?.modeId) args.push("--mode", record.config.modeId);
-      if (record.config?.thinkingOptionId) args.push("--thinking", record.config.thinkingOptionId);
+      const { Mode } = JSON.parse(await paseo(exec, ["inspect", target.id, "--json"])) as { Mode?: string | null };
+      const args = ["--workspace", record.workspaceId, "--title", title, "--provider", record.provider];
+      if (Mode) args.push("--mode", Mode);
+      if (record.thinking) args.push("--thinking", record.thinking);
       return run(args, text);
     },
   };
@@ -238,6 +192,7 @@ export function startPaseoRecall(recallOptions: PaseoRecallOptions = {}): PaseoR
   const exec = nodeExec;
   const stateDir = stateDirectory();
   const clock = { now: () => new Date() };
+  const directory = createAgentDirectory(() => listAgents((args) => paseo(exec, args)));
   let stop: (() => Promise<void>) | null = null;
   let stopped = false;
   const release = createReleaseService({
@@ -246,8 +201,8 @@ export function startPaseoRecall(recallOptions: PaseoRecallOptions = {}): PaseoR
     log,
     stateDir,
     agent: async (id) => {
-      const record = await agentRecord(id);
-      return record ? { title: record.title ?? null, workspaceId: record.workspaceId ?? null } : null;
+      const record = await directory.get(id);
+      return record ? { title: record.name, workspaceId: record.workspaceId } : null;
     },
     agentOfSession,
     notifications: recallOptions.notifications,
@@ -268,7 +223,7 @@ export function startPaseoRecall(recallOptions: PaseoRecallOptions = {}): PaseoR
       clock,
       fetch: (input, init) => fetch(input, init),
       exec,
-      delivery: createDelivery(exec, stateDir, serverId),
+      delivery: createDelivery(exec, stateDir, serverId, directory),
       log,
       release: release.tracker,
     });

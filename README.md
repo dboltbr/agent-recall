@@ -87,7 +87,7 @@ substitui a fonte de incidentes dos callbacks Paseo/OpenCode/Claude Code, sem mu
   `heartbeatAt` a partir dos 10 min se a sessão trabalha (em turno ou ativa nos últimos 10 min:
   `paseo inspect`, `time.busy`/`time.idle`/`time.updated` do OpenCode, mtime do transcript do
   Claude Code), ou se uma sessão abaixo dela trabalha (lanes do Paseo por `paseo.parent-agent-id`,
-  numa só leitura dos registros em `$PASEO_HOME/agents/`: não arquivada e `lastStatus` `running` ou
+  numa só listagem (`paseo ls`): não arquivada e `status` `running` ou
   `updatedAt` dos últimos 10 min; sessões filhas do OpenCode): o orquestrador espera ocioso enquanto
   as lanes corrigem. Sem histórico de releases neste host só o heartbeat sai; expirar e chamar,
   não. Histórico que não situa a nota (release sem número) não mexe nela.
