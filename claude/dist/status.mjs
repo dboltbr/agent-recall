@@ -19865,6 +19865,10 @@ var PullRequestStatusSchema = external_exports.object({
   runningJobs: external_exports.array(external_exports.string()),
   failedJob: external_exports.string().nullable(),
   jobs: external_exports.array(CiJobSchema),
+  /** Attempt of the `ci` run: a rerun that fails again is another failure. */
+  runAttempt: external_exports.number().optional(),
+  /** A PR waiting for the queue that conflicts with its base: Mergify skips it without a word. */
+  conflict: external_exports.boolean().optional(),
   /** Reason and failing checks from Mergify's latest dequeue comment when `stage === "dequeued"`. */
   dequeue: DequeueInfoSchema.nullable().optional(),
   /** `Agent-Session` trailer(s) on the PR's head commit, so agents match even off-branch. */
@@ -19899,9 +19903,18 @@ function parseBatchName(body) {
 }
 var MERGIFY_PAYLOAD_RE = /-\*-\s*Mergify Payload\s*-\*-\s*([\s\S]*?)\s*-\*-\s*Mergify Payload End\s*-\*-/;
 var MERGIFY_BOT_RE = /^mergify(?:\[bot\])?$/i;
-var MERGIFY_FAILING_CHECK_RE = /^\s*-\s*❌\s*\[`?([^`\]]+)`?\]\((https?:\/\/[^)\s]+)\)/gm;
+var MERGIFY_REPORT_RE = /<!-- mergify:report (\{.*\}) -->/;
 var MERGIFY_DRAFT_PR_RE = /draft\s+\[#(\d+)\]\(([^)\s]+)\)/i;
 var GITHUB_RUN_URL_RE = /^(https:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\/\d+)/;
+function reportedChecks(body) {
+  try {
+    const report = JSON.parse(MERGIFY_REPORT_RE.exec(body)?.[1] ?? "{}");
+    const checks = Array.isArray(report.failing_checks) ? report.failing_checks : [];
+    return checks.filter((check2) => typeof check2?.name === "string" && check2.name.trim() !== "");
+  } catch {
+    return [];
+  }
+}
 function parseMergifyDequeueComment(body, githubOrigin = "https://github.com") {
   if (!body) return null;
   const payloadMatch = MERGIFY_PAYLOAD_RE.exec(body);
@@ -19918,23 +19931,20 @@ function parseMergifyDequeueComment(body, githubOrigin = "https://github.com") {
   const reasonLabel = typeof reason?.label === "string" && reason.label.trim() ? reason.label.trim() : null;
   const reasonMessage = typeof reason?.message === "string" && reason.message.trim() ? reason.message.trim() : null;
   const leftAt = typeof payload.left_at === "string" ? validTimestamp(payload.left_at) : null;
-  const urlByName = /* @__PURE__ */ new Map();
-  for (const match of body.matchAll(MERGIFY_FAILING_CHECK_RE)) {
-    const name = match[1]?.trim();
-    const url2 = match[2]?.trim();
-    if (name && url2 && !urlByName.has(name)) urlByName.set(name, url2);
-  }
+  const reported = reportedChecks(body);
+  const urlByName = new Map(reported.flatMap(({ name, url: url2 }) => url2 ? [[name, url2]] : []));
+  const cancelled = new Set(reported.filter(({ result }) => result?.startsWith("cancelled")).map(({ name }) => name));
   const orderedNames = [];
   const addName = (name) => {
     const trimmed = name.trim();
-    if (trimmed && !orderedNames.includes(trimmed)) orderedNames.push(trimmed);
+    if (trimmed && !cancelled.has(trimmed) && !orderedNames.includes(trimmed)) orderedNames.push(trimmed);
   };
   if (Array.isArray(reason?.checks)) {
     for (const entry of reason.checks) {
       if (typeof entry === "string") addName(entry);
     }
   }
-  for (const name of urlByName.keys()) addName(name);
+  for (const { name } of reported) addName(name);
   orderedNames.sort((a, b) => Number(a === "ci-queue") - Number(b === "ci-queue"));
   const failedChecks = orderedNames.map((name) => ({
     name,
@@ -20129,6 +20139,8 @@ function buildMergeQueue(input2) {
       ...runTimestamps(run),
       ...summary,
       failedJob,
+      ...run?.run_attempt ? { runAttempt: run.run_attempt } : {},
+      ...input2.conflicts?.has(pr.number) ? { conflict: true } : {},
       ...dequeue ? { dequeue } : {},
       ...sessions ? { sessions } : {},
       updatedAt: pr.updated_at
@@ -21239,10 +21251,15 @@ function createReleaseSource(options) {
       }
       let extra = 0;
       for (const pr of pulls) {
-        if (isMergifyBatchBranch(pr.head.ref) || extra >= 3) continue;
+        if (isMergifyBatchBranch(pr.head.ref)) continue;
         const labels = (pr.labels ?? []).map((label) => label.name ?? "");
         const run = matchCiRun(runs, pr.head.ref, pr.head.sha);
         if (!run || toInspect.has(run.id)) continue;
+        if (labels.includes("queue") && ciRunState(run) === "failure") {
+          toInspect.set(run.id, run);
+          continue;
+        }
+        if (extra >= 3) continue;
         if (labels.includes("queue") || run.status === "in_progress" || run.conclusion === "failure") {
           toInspect.set(run.id, run);
           extra++;
@@ -21251,7 +21268,7 @@ function createReleaseSource(options) {
       const jobsByRunId = /* @__PURE__ */ new Map();
       if (toInspect.size > 0) {
         await pool([...toInspect.values()], async (run) => {
-          const key = `ci:${run.id}`;
+          const key = `ci:${run.id}:${run.run_attempt ?? 1}`;
           const done = finishedJobs.get(key);
           if (done) {
             jobsByRunId.set(run.id, done);
@@ -21332,7 +21349,18 @@ function createReleaseSource(options) {
           }
         });
       }
-      lastQueue = buildMergeQueue({ pulls, ciRuns: runs, jobsByRunId, sessionsBySha, dequeueByPr });
+      const conflicts = /* @__PURE__ */ new Set();
+      const waiting = pulls.filter(
+        (pr) => !isMergifyBatchBranch(pr.head.ref) && !batchPrNumbers.has(pr.number) && !dequeuedSet.has(pr.number) && (pr.labels ?? []).some((label) => label.name === "queue")
+      );
+      await pool(waiting, async (pr) => {
+        const detail = await get(`repos/${repository}/pulls/${pr.number}`, token).catch((error62) => {
+          options.log.warn(`conflito do PR #${pr.number}: ${describe3(error62)}`);
+          return null;
+        });
+        if (detail?.mergeable === false) conflicts.add(pr.number);
+      });
+      lastQueue = buildMergeQueue({ pulls, ciRuns: runs, jobsByRunId, sessionsBySha, dequeueByPr, conflicts });
       return lastQueue;
     } catch {
       return lastQueue;
